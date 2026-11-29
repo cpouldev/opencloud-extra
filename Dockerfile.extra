@@ -8,7 +8,7 @@ RUN apk add --no-cache \
       attr bash ca-certificates curl inotify-tools libc6-compat mailcap patch tree \
       python3 py3-pillow py3-fonttools py3-brotli \
       ffmpeg \
-      vips vips-tools vips-heif vips-jxl vips-magick vips-poppler \
+      vips vips-tools \
       libheif-libde265 libheif-dav1d libheif-aom libheif-x265 \
       imagemagick imagemagick-heic imagemagick-jpeg imagemagick-jp2 \
       imagemagick-jxl imagemagick-openexr imagemagick-raw imagemagick-svg \
@@ -103,15 +103,14 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     make go-generate && \
     make -C opencloud release-linux-docker-${TARGETARCH} \
-      ENABLE_VIPS=true DIST=/dist VERSION="${VERSION}" STRING="${REVISION}" \
+      DIST=/dist VERSION="${VERSION}" STRING="${REVISION}" \
       EDITION="${EDITION}"
 
 FROM build AS go-test
 
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
-    go test ./services/thumbnails/... ./services/graph/pkg/service/v0 ./services/webdav/... && \
-    go test -tags enable_vips ./services/thumbnails/...
+    go test ./services/thumbnails/... ./services/graph/pkg/service/v0 ./services/webdav/...
 
 FROM runtime AS final
 

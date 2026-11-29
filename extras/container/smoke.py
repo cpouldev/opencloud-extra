@@ -94,7 +94,7 @@ def main():
     args = parser.parse_args()
 
     required = (
-        "opencloud-extra-thumbnail", "ffmpeg", "ffprobe", "vips", "vipsheader",
+        "opencloud-extra-thumbnail", "ffmpeg", "ffprobe", "vips",
         "magick", "pdftoppm", "soffice", "dcraw_emu", "bsdtar",
     )
     for command in required:
@@ -106,10 +106,10 @@ def main():
         if not any(line.split()[1:2] == [codec] for line in decoders.splitlines()):
             raise RuntimeError(f"missing FFmpeg decoder: {codec}")
 
-    loaders = run("vips", "-l", "foreign")
-    for loader in ("heifload", "jxlload", "jp2kload", "pdfload", "svgload", "magickload"):
-        if loader not in loaders:
-            raise RuntimeError(f"missing libvips loader: {loader}")
+    # The renderer uses libvips for SVG; raster and PDF conversions use their
+    # dedicated ImageMagick and Poppler tools.
+    if "svgload" not in run("vips", "-l", "foreign"):
+        raise RuntimeError("missing libvips SVG loader")
 
     assert brotli.decompress(brotli.compress(b"font preview")) == b"font preview"
     font = Path("/usr/share/fonts/dejavu/DejaVuSans.ttf")

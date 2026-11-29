@@ -2,7 +2,7 @@
 
 Every release validates the exact candidate source and publishes its already
 tested image archives. Existing thumbnail, Graph and WebDAV package tests run
-alongside the new checks, including the libvips build.
+alongside the converter and gallery checks.
 
 ```yaml
 test_strategy:

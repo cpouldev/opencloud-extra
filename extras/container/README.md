@@ -26,7 +26,7 @@ The following targets shorten focused checks:
 | `extra-web-tests` | Native gallery integration module tests |
 | `native-web` | Pinned Web source, gallery patch, strict type check, component tests and full Web build |
 | `build` | Generated assets, embedded native gallery and compiled Go binary |
-| `go-test` | Thumbnail, Graph/WebDAV service, and libvips thumbnail tests |
+| `go-test` | Thumbnail and Graph/WebDAV service tests |
 | `final` | Deployable OpenCloud Extra image |
 
 ```sh
@@ -45,7 +45,7 @@ guards and focused Web checks. The image retains Web's license and dependency
 notices under `/usr/share/licenses/opencloud-extra/web`.
 
 The smoke command runs real HEIC, AVIF, JPEG XL, JPEG 2000, OpenEXR, HDR, TGA,
-and ICO conversions and checks the installed video decoders, libvips loaders,
+and ICO conversions and checks the installed video decoders, libvips SVG loader,
 fonts, and ImageMagick policy. The renderer integration suite exercises the other
 families. The final image smoke also boots a disposable OpenCloud instance and
 checks its status endpoint and web assets. Both commands run without a network
@@ -89,15 +89,19 @@ stable distribution as upstream. In particular, codec plugins are explicit:
 | Capability | Packages |
 | --- | --- |
 | Video and audio | `ffmpeg` with HEVC, H.264, AV1, VP8/9 and audio decoders |
-| Raster images | `vips`, `vips-tools`, `vips-heif`, `vips-jxl`, `vips-magick` |
+| SVG rendering | `vips`, `vips-tools` |
 | HEIC/AVIF codecs | `libheif-libde265`, `libheif-dav1d`; `libheif-x265`, `libheif-aom` also supply smoke fixture encoders |
-| PSD, PSB, XCF, image fallbacks | `imagemagick` and HEIC, JPEG, JP2, JXL, OpenEXR, RAW, SVG, TIFF and WebP modules |
-| PDF and Illustrator | `poppler-utils`, `vips-poppler` |
+| Raster images, PSD, PSB, XCF | `imagemagick` and HEIC, JPEG, JP2, JXL, OpenEXR, RAW, SVG, TIFF and WebP modules |
+| PDF and Illustrator | `poppler-utils` |
 | Office documents | `libreoffice-writer`, `libreoffice-calc`, `libreoffice-impress`, `libreoffice-draw` |
 | Camera RAW | `libraw-tools` (`simple_dcraw`, `dcraw_emu`) |
 | RAR comics | `libarchive-tools` (`bsdtar`) |
 | Font specimens, text and archive previews | `python3`, `py3-pillow`, `py3-fonttools`, `py3-brotli` |
 | Font fallbacks | `font-dejavu`, `font-noto`, `font-liberation`, `font-carlito` |
+
+Alpine may install additional libvips modules automatically when their matching
+libraries are present. Only the SVG loader is required by the extra renderer;
+OpenCloud's built-in thumbnail resizer uses pure Go.
 
 LibreOffice and its import filters account for much of the approximately 1.1 GiB
 installed dependency footprint. The application license is installed at
