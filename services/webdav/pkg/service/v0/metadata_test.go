@@ -27,7 +27,7 @@ import (
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/dav/requests"
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/thumbnail/cache"
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/thumbnail/workflow"
-	"github.com/opencloud-eu/reva/v2/pkg/rgrpc/todo/pool"
+	"github.com/opencloud-eu/reva/v3/pkg/rgrpc/todo/pool"
 	"google.golang.org/grpc"
 )
 
