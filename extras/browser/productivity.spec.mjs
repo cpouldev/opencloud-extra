@@ -3,11 +3,11 @@ import { authHeaders, expectNativeGallery, expectRenderedImage, openAssetInforma
 
 test.beforeEach(async ({ page }) => { await signIn(page) })
 
-for (const [mode, selector] of [['resource-table', '#files-space-table'], ['resource-tiles', '#tiles-view']]) {
+for (const [mode, label, selector] of [['resource-table', 'List', '#files-space-table'], ['resource-tiles', 'Grid', '#tiles-view']]) {
   test(`Space keeps native file selection in ${mode}`, async ({ page }) => {
-    const folder = new URL(page.url())
-    folder.searchParams.set('view-mode', mode)
-    await page.goto(folder.href)
+    const view = page.getByRole('group', { name: 'View mode', exact: true }).getByRole('button', { name: label, exact: true })
+    await view.click()
+    await expect(view).toHaveAttribute('aria-pressed', 'true')
     const list = page.locator(selector)
     await expect(list).toBeVisible()
     const order = await list.locator('[data-test-selection-resource-name]').evaluateAll((nodes) =>
