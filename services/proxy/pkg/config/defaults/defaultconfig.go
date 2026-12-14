@@ -62,9 +62,10 @@ func DefaultConfig() *config.Config {
 			UserinfoCache: &config.Cache{
 				Store:    "memory",
 				Nodes:    []string{"127.0.0.1:9233"},
-				Database: "cache-userinfo",
+				Database: "cache-oidc-tokens",
 				TTL:      time.Second * 10,
 			},
+			MaxAccessTokenLifetime: time.Hour * 24,
 			JWKS: config.JWKS{
 				RefreshInterval:   60, // minutes
 				RefreshRateLimit:  60, // seconds
@@ -108,10 +109,11 @@ func DefaultConfig() *config.Config {
 			DisplayName: "name",
 			Groups:      "groups",
 		},
-		EnableBasicAuth:               false,
-		InsecureBackends:              false,
-		CSPConfigFileLocation:         "",
-		CSPConfigFileOverrideLocation: "",
+		EnableBasicAuth: false,
+		Audit: config.Audit{
+			Mode: "best_effort",
+		},
+		InsecureBackends: false,
 		Events: config.Events{
 			Endpoint:  "127.0.0.1:9233",
 			Cluster:   "opencloud-cluster",
@@ -374,10 +376,10 @@ func Sanitize(cfg *config.Config) {
 	}
 
 	// if the CSP config file path is not set, we check if the default file exists and set it if it does
-	if cfg.CSPConfigFileLocation == "" {
+	if len(cfg.CSPConfigFileLocation) == 0 {
 		defaultCSPConfigFilePath := filepath.Join(defaults.BaseDataPath(), "proxy", "csp.yaml")
 		if _, err := os.Stat(defaultCSPConfigFilePath); err == nil {
-			cfg.CSPConfigFileLocation = defaultCSPConfigFilePath
+			cfg.CSPConfigFileLocation = []string{defaultCSPConfigFilePath}
 		}
 	}
 }

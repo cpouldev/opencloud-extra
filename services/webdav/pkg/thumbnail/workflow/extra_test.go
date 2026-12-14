@@ -3,6 +3,7 @@
 package workflow
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -242,6 +243,15 @@ func TestExtraPreviewReachesGeneratorAtFullSize(t *testing.T) {
 	w, tr, info, _ := extraFixture(t)
 	info.Name, info.MimeType = "artwork.psd", "application/octet-stream"
 	info.Checksum = &provider.ResourceChecksum{Sum: "same-content"}
+	tika := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		t.Error("Tika replaced the filename-aware extra renderer")
+		rw.WriteHeader(http.StatusNoContent)
+	}))
+	defer tika.Close()
+	WithTika(thumbnail.NewTika(tika.URL, "thumbnail", []string{info.MimeType}, nil))(w)
+	if err := w.cache.Put(sourceStorageKey("same-content", info.MimeType, "tika"), nil); err != nil {
+		t.Fatal(err)
+	}
 	renderer := filepath.Join(t.TempDir(), "renderer")
 	if err := os.WriteFile(renderer, []byte("#!/bin/sh\nset -eu\ntest \"$8\" -eq 2048\ncp \"$4\" \"$6\"\n"), 0700); err != nil {
 		t.Fatal(err)
@@ -283,6 +293,80 @@ func TestExtraPreviewReachesGeneratorAtFullSize(t *testing.T) {
 	dimensions, err := png.DecodeConfig(bytes.NewReader(got.Data))
 	if err != nil || dimensions.Width != 2048 || dimensions.Height != 1280 {
 		t.Fatalf("full source preview was reduced or cropped: %v %v", dimensions, err)
+	}
+}
+
+func TestTikaOnlyPreviewCachesSourceAfterAuthorization(t *testing.T) {
+	w, tr, info, events := extraFixture(t)
+	info.Name = "document.xps"
+	info.MimeType = "application/vnd.ms-xpsdocument"
+	info.Checksum = &provider.ResourceChecksum{Sum: "document-content"}
+	tr.Processor, tr.Width, tr.Height = "fit", 64, 64
+	var source bytes.Buffer
+	if err := png.Encode(&source, image.NewRGBA(image.Rect(0, 0, 64, 48))); err != nil {
+		t.Fatal(err)
+	}
+	var archive bytes.Buffer
+	writer := zip.NewWriter(&archive)
+	entry, err := writer.Create("unpacked/thumbnail.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write(source.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var tikaCalls atomic.Int32
+	tika := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		tikaCalls.Add(1)
+		if r.Method != http.MethodPut || r.URL.Path != "/unpack/preset/thumbnail" ||
+			r.Header.Get("Content-Type") != info.MimeType ||
+			r.Header.Get("Content-Disposition") != `attachment; filename="document.xps"` {
+			t.Errorf("Tika lost the source type or filename: %s %s %v", r.Method, r.URL.Path, r.Header)
+		}
+		rw.Header().Set("Content-Type", "application/zip")
+		_, _ = rw.Write(archive.Bytes())
+	}))
+	defer tika.Close()
+	WithTika(thumbnail.NewTika(tika.URL, "thumbnail", []string{info.MimeType}, nil))(w)
+	generator := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			t.Error(err)
+			return
+		}
+		defer r.MultipartForm.RemoveAll()
+		f, _, err := r.FormFile("image")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer f.Close()
+		_, _ = io.Copy(rw, f)
+	}))
+	defer generator.Close()
+	w.generatorURL = generator.URL
+	for _, size := range []int32{64, 128} {
+		tr.Width, tr.Height = size, size
+		*events = nil
+		got, err := w.Execute(context.Background(), tr, "source-auth", log.NopLogger())
+		if err != nil || !bytes.Equal(got.Data, source.Bytes()) || tikaCalls.Load() != 1 {
+			t.Fatalf("Tika source was not extracted and reused: size=%d calls=%d err=%v", size, tikaCalls.Load(), err)
+		}
+		wantEvents := []string{"stat", "cache", "cache"}
+		if size == 64 {
+			wantEvents = append(wantEvents, "download")
+		}
+		if !reflect.DeepEqual(*events, wantEvents) {
+			t.Fatalf("source cache skipped authorization or downloaded twice: %v", *events)
+		}
+	}
+	info.PermissionSet.InitiateFileDownload = false
+	tr.Width, tr.Height = 256, 256
+	*events = nil
+	if _, err := w.Execute(context.Background(), tr, "source-auth", log.NopLogger()); !errors.Is(err, ErrPermissionDenied) || !reflect.DeepEqual(*events, []string{"stat"}) {
+		t.Fatalf("permission denial accessed cached Tika source: %v %v", *events, err)
 	}
 }
 

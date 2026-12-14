@@ -73,6 +73,10 @@ type PrepareUploadResult struct {
 	// Committed reports that PrepareUpload stored UploadInfo.Source: the upload
 	// is complete, and neither CommitUpload nor MarkProcessing must follow.
 	Committed bool
+	// ObsoleteBlobID is the blob the node pointed to before this upload and
+	// that nothing else references. The driver deletes it once the new content
+	// is stored; the coordinator hands it back in UploadSource. Empty when none.
+	ObsoleteBlobID string
 }
 
 // RollbackInfo carries what a driver needs to undo PrepareUpload. NodeID and
@@ -117,6 +121,14 @@ type SetLockResult struct {
 type UnlockResult struct {
 	SpaceOwner *userpb.UserId
 	SpaceID    string
+}
+
+// MetadataResult carries the keys a successful SetArbitraryMetadata or UnsetArbitraryMetadata actually changed.
+// Drivers that do not track the keys return nil, the caller then treats every requested key as changed.
+type MetadataResult struct {
+	SpaceOwner  *userpb.UserId
+	ChangedKeys []string
+	RemovedKeys []string
 }
 
 // FS is the interface to implement access to the storage.
@@ -220,9 +232,9 @@ type FS interface {
 	// Arbitrary Metadata
 
 	// SetArbitraryMetadata sets arbitraty metadata on a resource
-	SetArbitraryMetadata(ctx context.Context, ref *provider.Reference, md *provider.ArbitraryMetadata) error
+	SetArbitraryMetadata(ctx context.Context, ref *provider.Reference, md *provider.ArbitraryMetadata) (*MetadataResult, error)
 	// UnsetArbitraryMetadata removes arbitraty metadata from a resource
-	UnsetArbitraryMetadata(ctx context.Context, ref *provider.Reference, keys []string) error
+	UnsetArbitraryMetadata(ctx context.Context, ref *provider.Reference, keys []string) (*MetadataResult, error)
 
 	// AddLabel adds a label to a resource
 	AddLabel(ctx context.Context, ref *provider.Reference, userID *userpb.UserId, label string) error
@@ -274,6 +286,11 @@ type UploadSource struct {
 	// Path is the staged file, if the caller has one. Drivers may move it into
 	// place instead of copying Body; the file is gone after a successful commit.
 	Path string
+
+	// ObsoleteBlobID is the blob the node pointed to before this upload and
+	// that nothing else references. The driver deletes it once the new content
+	// is stored. Empty when none.
+	ObsoleteBlobID string
 
 	// ScanResult is the antivirus verdict: empty means clean.
 	ScanResult string

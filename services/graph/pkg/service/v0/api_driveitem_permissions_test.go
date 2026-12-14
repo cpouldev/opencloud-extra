@@ -1201,6 +1201,20 @@ var _ = Describe("DriveItemPermissionsService", func() {
 			_, err = service.Invite(ctx, driveItemId, driveItemInvite)
 			Expect(err).To(MatchError(unifiedrole.ErrUnknownRole))
 		})
+
+		It("rejects new user shares when they are disabled", func() {
+			cfg := defaults.FullDefaultConfig()
+			cfg.API.DisableNewUserShares = true
+			service, err := svc.NewDriveItemPermissionsService(log.NewLogger(), gatewaySelector, cache, cfg, nil)
+			Expect(err).ToNot(HaveOccurred())
+
+			driveItemInvite.Recipients = []libregraph.DriveRecipient{
+				{ObjectId: libregraph.PtrString("1"), LibreGraphRecipientType: libregraph.PtrString("user")},
+			}
+			_, err = service.Invite(ctx, driveItemId, driveItemInvite)
+			Expect(err).To(MatchError(errorcode.New(errorcode.NotAllowed, "creating new user shares is disabled")))
+			gatewayClient.AssertNotCalled(GinkgoT(), "CreateShare", mock.Anything, mock.Anything)
+		})
 	})
 	Describe("SpaceRootInvite", func() {
 		var (
@@ -1273,6 +1287,36 @@ var _ = Describe("DriveItemPermissionsService", func() {
 			Expect(permission.GetExpirationDateTime().Equal(*driveItemInvite.ExpirationDateTime)).To(BeTrue())
 			Expect(permission.GrantedToV2.User.GetDisplayName()).To(Equal(getUserResponse.User.DisplayName))
 			Expect(permission.GrantedToV2.User.GetId()).To(Equal("1"))
+		})
+		It("still adds a user to a space when new user shares are disabled", func() {
+			cfg := defaults.FullDefaultConfig()
+			cfg.API.DisableNewUserShares = true
+			service, err := svc.NewDriveItemPermissionsService(log.NewLogger(), gatewaySelector, cache, cfg, nil)
+			Expect(err).ToNot(HaveOccurred())
+
+			listSpacesResponse.StorageSpaces[0].SpaceType = "project"
+			listSpacesResponse.StorageSpaces[0].Root = &provider.ResourceId{
+				StorageId: "1",
+				SpaceId:   "2",
+				OpaqueId:  "3",
+			}
+			statResponse.Info.Id = listSpacesResponse.StorageSpaces[0].Root
+			statResponse.Info.Space = &provider.StorageSpace{
+				Root: listSpacesResponse.StorageSpaces[0].Root,
+			}
+
+			gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(listSpacesResponse, nil)
+			gatewayClient.On("GetUser", mock.Anything, mock.Anything).Return(getUserResponse, nil)
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(statResponse, nil)
+			gatewayClient.On("CreateShare", mock.Anything, mock.Anything).Return(createShareResponse, nil)
+			driveItemInvite.Recipients = []libregraph.DriveRecipient{
+				{ObjectId: libregraph.PtrString("1"), LibreGraphRecipientType: libregraph.PtrString("user")},
+			}
+			createShareResponse.Share = &collaboration.Share{Id: &collaboration.ShareId{OpaqueId: "123"}}
+
+			permission, err := service.SpaceRootInvite(ctx, driveId, driveItemInvite)
+			Expect(err).ToNot(HaveOccurred())
+			Expect(permission.GetId()).To(Equal("123"))
 		})
 		It("records a SpaceRootInvite span as the parent of the Invite span", func() {
 			sr, tp := newSpanRecorder()
@@ -1833,6 +1877,97 @@ var _ = Describe("DriveItemPermissionsService", func() {
 			_, err := driveItemPermissionsService.ListPermissions(context.Background(), itemID, svc.ListPermissionsQueryOptions{})
 			Expect(err).To(HaveOccurred())
 		})
+		DescribeTable("lists a share whose creator does not exist anymore with the creator's id only",
+			func(prepare func(creator *userpb.UserId)) {
+				creator := &userpb.UserId{OpaqueId: "deleted-user-id"}
+				prepare(creator)
+				gatewayClient.On("GetUser", mock.Anything, mock.MatchedBy(func(req *userpb.GetUserRequest) bool {
+					return req.GetUserId().GetOpaqueId() == creator.GetOpaqueId()
+				})).Return(&userpb.GetUserResponse{
+					Status: status.NewNotFound(ctx, "user not found"),
+				}, nil)
+				gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(statResponse, nil)
+				gatewayClient.On("ListPublicShares", mock.Anything, mock.Anything).Return(listPublicSharesResponse, nil)
+				service, logBuf := newLoggedService()
+
+				permissions, err := service.ListPermissions(context.Background(), itemID, svc.ListPermissionsQueryOptions{})
+				Expect(err).ToNot(HaveOccurred())
+				Expect(permissions.Value).To(HaveLen(1))
+				Expect(permissions.Value[0].GetInvitation().InvitedBy.GetUser()).To(Equal(libregraph.Identity{
+					Id: libregraph.PtrString("deleted-user-id"),
+				}))
+
+				warnEntries := entriesAtLevel(logEntries(logBuf), "warn")
+				Expect(warnEntries).To(ContainElement(HaveKeyWithValue("userid", "deleted-user-id")))
+			},
+			Entry("user share", func(creator *userpb.UserId) {
+				listSharesResponse.Shares = []*collaboration.Share{
+					{
+						Id:          &collaboration.ShareId{OpaqueId: "1"},
+						Permissions: &collaboration.SharePermissions{Permissions: roleconversions.NewViewerRole().CS3ResourcePermissions()},
+						ResourceId:  itemID,
+						Grantee: &provider.Grantee{
+							Type: provider.GranteeType_GRANTEE_TYPE_USER,
+							Id:   &provider.Grantee_UserId{UserId: &userpb.UserId{OpaqueId: "user-id"}},
+						},
+						Creator: creator,
+					},
+				}
+				gatewayClient.On("ListShares", mock.Anything, mock.Anything).Return(listSharesResponse, nil)
+				gatewayClient.On("GetUser", mock.Anything, mock.MatchedBy(func(req *userpb.GetUserRequest) bool {
+					return req.GetUserId().GetOpaqueId() == "user-id"
+				})).Return(getUserResponse, nil)
+			}),
+			Entry("ocm share", func(creator *userpb.UserId) {
+				cfg.IncludeOCMSharees = true
+				gatewayClient.On("ListShares", mock.Anything, mock.Anything).Return(listSharesResponse, nil)
+				gatewayClient.On("ListOCMShares", mock.Anything, mock.Anything).Return(&ocm.ListOCMSharesResponse{
+					Status: status.NewOK(ctx),
+					Shares: []*ocm.Share{{
+						Id:         &ocm.ShareId{OpaqueId: "ocmshareid"},
+						ResourceId: itemID,
+						Grantee: &provider.Grantee{
+							Type: provider.GranteeType_GRANTEE_TYPE_USER,
+							Id: &provider.Grantee_UserId{UserId: &userpb.UserId{
+								OpaqueId: "remote", Idp: "ocm.example.org", Type: userpb.UserType_USER_TYPE_FEDERATED,
+							}},
+						},
+						Creator: creator,
+					}},
+				}, nil)
+				gatewayClient.On("GetAcceptedUser", mock.Anything, mock.Anything).Return(&invitepb.GetAcceptedUserResponse{
+					Status: status.NewOK(ctx),
+					RemoteUser: &userpb.User{
+						Id: &userpb.UserId{OpaqueId: "remote", Idp: "ocm.example.org", Type: userpb.UserType_USER_TYPE_FEDERATED},
+					},
+				}, nil)
+			}),
+		)
+		It("fails when the creator of a share can not be looked up for other reasons", func() {
+			listSharesResponse.Shares = []*collaboration.Share{
+				{
+					Id:          &collaboration.ShareId{OpaqueId: "1"},
+					Permissions: &collaboration.SharePermissions{Permissions: roleconversions.NewViewerRole().CS3ResourcePermissions()},
+					ResourceId:  itemID,
+					Grantee: &provider.Grantee{
+						Type: provider.GranteeType_GRANTEE_TYPE_USER,
+						Id:   &provider.Grantee_UserId{UserId: &userpb.UserId{OpaqueId: "user-id"}},
+					},
+					Creator: &userpb.UserId{OpaqueId: "creator-id"},
+				},
+			}
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(statResponse, nil)
+			gatewayClient.On("ListShares", mock.Anything, mock.Anything).Return(listSharesResponse, nil)
+			gatewayClient.On("GetUser", mock.Anything, mock.MatchedBy(func(req *userpb.GetUserRequest) bool {
+				return req.GetUserId().GetOpaqueId() == "user-id"
+			})).Return(getUserResponse, nil)
+			gatewayClient.On("GetUser", mock.Anything, mock.MatchedBy(func(req *userpb.GetUserRequest) bool {
+				return req.GetUserId().GetOpaqueId() == "creator-id"
+			})).Return(nil, errors.New("connection refused"))
+
+			_, err := driveItemPermissionsService.ListPermissions(context.Background(), itemID, svc.ListPermissionsQueryOptions{})
+			Expect(errorcode.IsErrorCode(err, errorcode.GeneralException)).To(BeTrue(), "unexpected error: %v", err)
+		})
 		It("returns role denied", func() {
 			statResponse.Info.PermissionSet = roleconversions.NewManagerRole().CS3ResourcePermissions()
 			statResponse.Info.Type = provider.ResourceType_RESOURCE_TYPE_CONTAINER
@@ -2203,6 +2338,44 @@ var _ = Describe("DriveItemPermissionsService", func() {
 			permissions, err := driveItemPermissionsService.ListSpaceRootPermissions(context.Background(), driveId, svc.ListPermissionsQueryOptions{})
 			Expect(err).ToNot(HaveOccurred())
 			Expect(len(permissions.LibreGraphPermissionsActionsAllowedValues)).ToNot(BeZero())
+		})
+
+		It("lists a space member whose creator does not exist anymore with the creator's id only", func() {
+			spaceRootID := &provider.ResourceId{StorageId: "1", SpaceId: "2", OpaqueId: "2"}
+			listSpacesResponse.StorageSpaces[0].SpaceType = "project"
+			listSpacesResponse.StorageSpaces[0].Root = spaceRootID
+			gatewayClient.On("ListStorageSpaces", mock.Anything, mock.Anything).Return(listSpacesResponse, nil)
+			gatewayClient.On("ListShares", mock.Anything, mock.Anything).Return(&collaboration.ListSharesResponse{
+				Status: status.NewOK(ctx),
+				Shares: []*collaboration.Share{{
+					Id:          &collaboration.ShareId{OpaqueId: "1"},
+					ResourceId:  spaceRootID,
+					Permissions: &collaboration.SharePermissions{Permissions: roleconversions.NewSpaceViewerRole().CS3ResourcePermissions()},
+					Grantee: &provider.Grantee{
+						Type: provider.GranteeType_GRANTEE_TYPE_USER,
+						Id:   &provider.Grantee_UserId{UserId: &userpb.UserId{OpaqueId: "user-id"}},
+					},
+					Creator: &userpb.UserId{OpaqueId: "deleted-user-id"},
+				}},
+			}, nil)
+			gatewayClient.On("GetUser", mock.Anything, mock.MatchedBy(func(req *userpb.GetUserRequest) bool {
+				return req.GetUserId().GetOpaqueId() == "user-id"
+			})).Return(getUserResponse, nil)
+			gatewayClient.On("GetUser", mock.Anything, mock.MatchedBy(func(req *userpb.GetUserRequest) bool {
+				return req.GetUserId().GetOpaqueId() == "deleted-user-id"
+			})).Return(&userpb.GetUserResponse{Status: status.NewNotFound(ctx, "user not found")}, nil)
+			gatewayClient.On("ListPublicShares", mock.Anything, mock.Anything).Return(listPublicSharesResponse, nil)
+			statResponse.Info.Id = spaceRootID
+			statResponse.Info.Type = provider.ResourceType_RESOURCE_TYPE_CONTAINER
+			statResponse.Info.Space = listSpacesResponse.StorageSpaces[0]
+			gatewayClient.On("Stat", mock.Anything, mock.Anything).Return(statResponse, nil)
+
+			permissions, err := driveItemPermissionsService.ListSpaceRootPermissions(context.Background(), driveId, svc.ListPermissionsQueryOptions{})
+			Expect(err).ToNot(HaveOccurred())
+			Expect(permissions.Value).To(HaveLen(1))
+			Expect(permissions.Value[0].GetInvitation().InvitedBy.GetUser()).To(Equal(libregraph.Identity{
+				Id: libregraph.PtrString("deleted-user-id"),
+			}))
 		})
 
 		DescribeTable("returns only the selected actions of the space root and does not list the shares",
@@ -4151,6 +4324,9 @@ var _ = Describe("DriveItemPermissionsApi", func() {
 			Entry("space root, only the roles", true,
 				"$select=@libre.graph.permissions.roles.allowedValues",
 				[]string{"@libre.graph.permissions.roles.allowedValues"}),
+			Entry("space root, only the actions with $top=0, as the web client sends it", true,
+				"$select=@libre.graph.permissions.actions.allowedValues&$top=0",
+				[]string{"@libre.graph.permissions.actions.allowedValues"}),
 		)
 		DescribeTable("passes $select together with the other query options to the service",
 			func(query url.Values, wantOptions svc.ListPermissionsQueryOptions) {
@@ -4191,6 +4367,79 @@ var _ = Describe("DriveItemPermissionsApi", func() {
 					"$select": {"@libre.graph.permissions.actions.allowedValues"},
 				},
 				svc.ListPermissionsQueryOptions{Count: true, NoValues: true, SelectedAttrs: []string{"@libre.graph.permissions.actions.allowedValues"}}),
+			// $top=0 without $count is what the web client sends when it wants all permissions
+			Entry("$top=0 without $count, as the web client sends it",
+				url.Values{
+					"$top":    {"0"},
+					"$select": {"@libre.graph.permissions.actions.allowedValues"},
+				},
+				svc.ListPermissionsQueryOptions{SelectedAttrs: []string{"@libre.graph.permissions.actions.allowedValues"}}),
+			Entry("the federated roles filter with $top=0, as the web client sends it",
+				url.Values{
+					"$filter": {`@libre.graph.permissions.roles.allowedValues/rolePermissions/any(p:contains(p/condition, '@Subject.UserType=="Federated"'))`},
+					"$select": {"@libre.graph.permissions.roles.allowedValues"},
+					"$top":    {"0"},
+				},
+				svc.ListPermissionsQueryOptions{FilterFederatedRoles: true, SelectedAttrs: []string{"@libre.graph.permissions.roles.allowedValues"}}),
+			Entry("the filter without link permissions with $top=0",
+				url.Values{
+					"$filter": {"grantedToV2 ne ''"},
+					"$select": {"@libre.graph.permissions.actions.allowedValues"},
+					"$top":    {"0"},
+				},
+				svc.ListPermissionsQueryOptions{NoLinkPermissions: true, SelectedAttrs: []string{"@libre.graph.permissions.actions.allowedValues"}}),
+			Entry("$count=false with $top=0",
+				url.Values{
+					"$count":  {"false"},
+					"$top":    {"0"},
+					"$select": {"@libre.graph.permissions.actions.allowedValues"},
+				},
+				svc.ListPermissionsQueryOptions{SelectedAttrs: []string{"@libre.graph.permissions.actions.allowedValues"}}),
+		)
+		It("passes no query options to the service for $top=0 alone, as the web client sends it to list all permissions", func() {
+			rCTX.URLParams.Add("itemID", "1$2!3")
+			// no selected attributes, as nil or as an empty list, mean the same to the service
+			noOptions := mock.MatchedBy(func(got svc.ListPermissionsQueryOptions) bool {
+				return !got.Count && !got.NoValues && !got.NoLinkPermissions && !got.FilterFederatedRoles && len(got.SelectedAttrs) == 0
+			})
+			mockProvider.On("ListPermissions", mock.Anything, mock.Anything, noOptions).
+				Return(libregraph.CollectionOfPermissionsWithAllowedValues{}, nil).Once()
+
+			responseRecorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, "/?"+url.Values{"$top": {"0"}}.Encode(), nil).
+				WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, rCTX))
+			httpAPI.ListPermissions(responseRecorder, request)
+
+			Expect(responseRecorder.Code).To(Equal(http.StatusOK))
+			mockProvider.AssertExpectations(GinkgoT())
+		})
+		DescribeTable("rejects a $top other than 0 without calling the service",
+			func(spaceRoot bool, query url.Values) {
+				method, handler := "ListPermissions", httpAPI.ListPermissions
+				if spaceRoot {
+					method, handler = "ListSpaceRootPermissions", httpAPI.ListSpaceRootPermissions
+				} else {
+					rCTX.URLParams.Add("itemID", "1$2!3")
+				}
+				// answers like the service would, so that a request passed on shows in the status code
+				mockProvider.On(method, mock.Anything, mock.Anything, mock.Anything).
+					Return(libregraph.CollectionOfPermissionsWithAllowedValues{}, nil).Maybe()
+
+				responseRecorder := httptest.NewRecorder()
+				request := httptest.NewRequest(http.MethodGet, "/?"+query.Encode(), nil).
+					WithContext(context.WithValue(context.Background(), chi.RouteCtxKey, rCTX))
+				handler(responseRecorder, request)
+
+				Expect(responseRecorder.Code).To(Equal(http.StatusBadRequest))
+				Expect(gjson.Get(responseRecorder.Body.String(), "error.code").String()).To(Equal(errorcode.InvalidRequest.String()))
+				Expect(gjson.Get(responseRecorder.Body.String(), "error.message").String()).To(ContainSubstring("$top"))
+				mockProvider.AssertNotCalled(GinkgoT(), method, mock.Anything, mock.Anything, mock.Anything)
+			},
+			Entry("item, $top=5", false, url.Values{"$top": {"5"}}),
+			Entry("item, $top=5 with $count=true", false, url.Values{"$top": {"5"}, "$count": {"true"}}),
+			Entry("item, $top=1 with $select", false, url.Values{"$top": {"1"}, "$select": {"@libre.graph.permissions.actions.allowedValues"}}),
+			Entry("item, negative $top", false, url.Values{"$top": {"-1"}}),
+			Entry("space root, $top=5", true, url.Values{"$top": {"5"}}),
 		)
 		DescribeTable("rejects an invalid query with $select without calling the service",
 			func(query url.Values) {
@@ -4210,6 +4459,10 @@ var _ = Describe("DriveItemPermissionsApi", func() {
 			}),
 			Entry("a $select path with several segments", url.Values{
 				"$select": {"@libre.graph.permissions.roles.allowedValues/id"},
+			}),
+			Entry("a $top that is not a number", url.Values{
+				"$top":    {"abc"},
+				"$select": {"@libre.graph.permissions.actions.allowedValues"},
 			}),
 		)
 		It("renders the error of the service when only the actions of a space root are selected", func() {

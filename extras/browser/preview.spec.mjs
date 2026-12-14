@@ -98,10 +98,13 @@ test('native JPEG uses the same gallery with asset information in Details', asyn
   await page.screenshot({ path: test.info().outputPath('native-jpeg-asset-details.png') })
 })
 
-test('ordinary PDF clicks keep the native PDF viewer', async ({ page }) => {
+test('ordinary PDF clicks render in the native PDF.js viewer', async ({ page }) => {
   await openFile(page, 'native.pdf')
   await expect(page).toHaveURL(/\/pdf-viewer\//)
-  await expect(page.locator('object.pdf-viewer')).toBeVisible()
+  await expect(page.getByLabel('Page number', { exact: true })).toHaveValue('1')
+  const canvas = page.locator('.pdf-viewer .pdfViewer .page[data-page-number="1"] canvas')
+  await expect(canvas).toBeVisible()
+  await expect.poll(() => canvas.evaluate((element) => element.width > 0 && element.height > 0)).toBe(true)
   await expect(page.locator('#preview')).toHaveCount(0)
 })
 

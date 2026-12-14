@@ -162,11 +162,12 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 							"file": cfg.OCMShareProvider.Drivers.JSON.File,
 						},
 					},
-					"gatewaysvc":      cfg.Reva.Address,
-					"provider_domain": providerDomain,
-					"webdav_endpoint": cfg.Commons.OpenCloudURL,
-					"webapp_template": cfg.OCMShareProvider.WebappTemplate,
-					"client_insecure": cfg.OCMShareProvider.Insecure,
+					"gatewaysvc":              cfg.Reva.Address,
+					"provider_domain":         providerDomain,
+					"webdav_endpoint":         cfg.Commons.OpenCloudURL,
+					"webapp_template":         cfg.OCMShareProvider.WebappTemplate,
+					"client_insecure":         cfg.OCMShareProvider.Insecure,
+					"disable_new_user_shares": cfg.OCMShareProvider.DisableNewUserShares,
 				},
 				"ocmcore": map[string]any{
 					"driver": cfg.OCMCore.Driver,
@@ -174,6 +175,15 @@ func OCMConfigFromStruct(cfg *config.Config, logger log.Logger) map[string]any {
 						"json": map[string]any{
 							"file": cfg.OCMCore.Drivers.JSON.File,
 						},
+					},
+					"events": map[string]any{
+						"natsaddress":          cfg.Events.Endpoint,
+						"natsclusterid":        cfg.Events.Cluster,
+						"enabletls":            cfg.Events.EnableTLS,
+						"tlsinsecure":          cfg.Events.TLSInsecure,
+						"tlsrootcacertificate": cfg.Events.TLSRootCACertificate,
+						"authusername":         cfg.Events.AuthUsername,
+						"authpassword":         cfg.Events.AuthPassword,
 					},
 				},
 				"storageprovider": map[string]any{

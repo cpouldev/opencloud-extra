@@ -44,3 +44,23 @@ func (OCMCoreShareCreated) Unmarshal(v []byte) (interface{}, error) {
 	err := json.Unmarshal(v, &e)
 	return e, err
 }
+
+// OCMCoreShareDelete is emitted when an ocm share is requested for delete
+type OCMCoreShareDelete struct {
+	ShareID string
+	// Executant is the remote user who created the share. The unshare
+	// notification does not say who removed it, the creator is the closest
+	// we know.
+	Executant    *user.UserId
+	Sharer       *user.UserId
+	Grantee      *user.UserId
+	ResourceName string
+	CTime        *types.Timestamp
+}
+
+// Unmarshal to fulfill umarshaller interface
+func (OCMCoreShareDelete) Unmarshal(v []byte) (interface{}, error) {
+	e := OCMCoreShareDelete{}
+	err := json.Unmarshal(v, &e)
+	return e, err
+}

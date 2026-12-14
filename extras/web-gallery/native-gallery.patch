@@ -1,9 +1,9 @@
 diff --git a/packages/web-app-preview/src/App.vue b/packages/web-app-preview/src/App.vue
-index ecad15a..489c3ee 100644
+index 3d722bd..faa91f0 100644
 --- a/packages/web-app-preview/src/App.vue
 +++ b/packages/web-app-preview/src/App.vue
-@@ -53,6 +53,15 @@
-           <p v-else>
+@@ -59,6 +59,15 @@
+           <p v-else class="px-4 wrap-anywhere">
              {{ $gettext('Failed to load "%{filename}"', { filename: activeMediaFile.name }) }}
            </p>
 +          <p v-if="activeMediaFile.isExtraRendered" class="max-w-xl px-4">
@@ -18,7 +18,7 @@ index ecad15a..489c3ee 100644
          </div>
          <media-motion-photo
            v-else-if="activeMediaFile.isMotionOrLivePhoto"
-@@ -67,7 +76,7 @@
+@@ -73,7 +82,7 @@
            ref="imageViewer"
            :file="activeMediaFile"
            :current-image-rotation="currentImageRotation"
@@ -27,10 +27,10 @@ index ecad15a..489c3ee 100644
          />
          <media-video
            v-else-if="activeMediaFile.isVideo"
-@@ -152,6 +161,12 @@ import { canOpen } from './helpers/canOpen'
+@@ -158,6 +167,12 @@ import { canOpen } from './helpers/canOpen'
+ import { getSortFieldsPreset } from './helpers/sortFields'
  import { useFileTypes, useImageControls, useMediaFileLoader } from './composables'
- import { SortDir } from '@opencloud-eu/design-system/helpers'
- import { useSwipe } from '@vueuse/core'
+ import { useEventListener, useSwipe } from '@vueuse/core'
 +import {
 +  canPreviewFile,
 +  extraPreviewHint,
@@ -40,7 +40,7 @@ index ecad15a..489c3ee 100644
 
  const {
    activeFiles,
-@@ -205,11 +220,13 @@ const imageViewer = useTemplateRef<{ isZoomed: () => boolean }>('imageViewer')
+@@ -208,11 +223,13 @@ const imageViewer = useTemplateRef<{ isZoomed: () => boolean }>('imageViewer')
  const stageMedia = useTemplateRef<HTMLElement>('stageMedia')
  const keyBindings: string[] = []
  let reloadUrlController: AbortController = null
@@ -55,8 +55,17 @@ index ecad15a..489c3ee 100644
  })
 
  const space = computed(() => {
-@@ -237,7 +254,11 @@ const fileId = computed(() => queryItemAsString(unref(fileIdQuery)))
- const requestedFileName = computed(() => unref(currentFileContext?.fileName))
+@@ -242,7 +259,7 @@ const openableFiles = computed(() => {
+       return false
+     }
+
+-    return canOpen(file) && file.canDownload()
++    return canOpen(file) && canPreviewFile(file)
+   })
+ })
+
+@@ -262,26 +279,34 @@ const { items: sortedFiles } = useSort({
+ })
 
  const buildMediaFiles = () => {
 +  reloadUrlController?.abort()
@@ -67,18 +76,7 @@ index ecad15a..489c3ee 100644
      return
    }
 
-@@ -256,28 +277,32 @@ const buildMediaFiles = () => {
-       return false
-     }
-
--    return canOpen(file) && file.canDownload()
-+    return canOpen(file) && canPreviewFile(file)
-   })
-
-   const sortFields = determineResourceTableSortFields(filteredFiles[0])
-   const sortedFiles = sortHelper(filteredFiles, sortFields, unref(sortBy), unref(sortDir))
-
-   mediaFiles.value = sortedFiles.map((file) => {
+   mediaFiles.value = unref(sortedFiles).map((file) => {
 +    const isExtraRendered = isExtraRenderedFile(file)
      return {
        id: file.id,
@@ -105,7 +103,7 @@ index ecad15a..489c3ee 100644
  }
 
  const activeMediaFile = computed(() => {
-@@ -300,6 +325,7 @@ async function reloadMediaFileUrl(mediaFile: MediaFile) {
+@@ -304,6 +329,7 @@ async function reloadMediaFileUrl(mediaFile: MediaFile) {
    reloadUrlController?.abort()
    reloadUrlController = new AbortController()
    const { signal } = reloadUrlController
@@ -113,7 +111,7 @@ index ecad15a..489c3ee 100644
 
    try {
      const url = await getUrlForResource(
-@@ -309,7 +335,7 @@ async function reloadMediaFileUrl(mediaFile: MediaFile) {
+@@ -313,7 +339,7 @@ async function reloadMediaFileUrl(mediaFile: MediaFile) {
        { signal }
      )
 
@@ -122,7 +120,7 @@ index ecad15a..489c3ee 100644
        revokeUrl(url)
        return
      }
-@@ -323,7 +349,7 @@ async function reloadMediaFileUrl(mediaFile: MediaFile) {
+@@ -327,7 +353,7 @@ async function reloadMediaFileUrl(mediaFile: MediaFile) {
      revokeUrl(mediaFile.url)
      mediaFile.url = url
    } catch (e) {
@@ -131,7 +129,7 @@ index ecad15a..489c3ee 100644
        return
      }
 
-@@ -337,10 +363,15 @@ async function reloadMediaFileUrl(mediaFile: MediaFile) {
+@@ -341,10 +367,15 @@ async function reloadMediaFileUrl(mediaFile: MediaFile) {
  }
 
  function onMediaError(mediaFile: MediaFile) {
@@ -147,7 +145,7 @@ index ecad15a..489c3ee 100644
    if (unref(activeIndex) + 1 >= unref(mediaFiles).length) {
      activeIndex.value = 0
      updateLocalHistory()
-@@ -351,6 +382,7 @@ const goToNext = () => {
+@@ -355,6 +386,7 @@ const goToNext = () => {
  }
 
  const goToPrev = () => {
@@ -155,7 +153,7 @@ index ecad15a..489c3ee 100644
    if (unref(activeIndex) === 0) {
      activeIndex.value = unref(mediaFiles).length - 1
      updateLocalHistory()
-@@ -403,7 +435,7 @@ const onDeleteResourceCallback = async () => {}
+@@ -415,7 +447,7 @@ const deleteActiveFile = () => {
  const updateLocalHistory = () => {
    // this is a rare edge case when browsing quickly through a lot of files
    // we workaround context being null, when useDriveResolver is in loading state
@@ -164,7 +162,7 @@ index ecad15a..489c3ee 100644
      return
    }
 
-@@ -464,7 +496,7 @@ watch(
+@@ -476,7 +508,7 @@ watch(
  )
 
  watch(
@@ -173,7 +171,7 @@ index ecad15a..489c3ee 100644
    () => {
      const activeFileId = unref(activeMediaFile)?.id
      buildMediaFiles()
-@@ -495,9 +527,12 @@ watch(
+@@ -507,9 +539,12 @@ watch(
 
  watch(activeMediaFile, async (newValue, oldValue) => {
    if (!newValue) {
@@ -186,7 +184,7 @@ index ecad15a..489c3ee 100644
    // drop loads that are neither the active file nor one of its neighbors
    cancelStaleLoads()
    const load = loadPreviewImage(newValue)
-@@ -528,7 +563,7 @@ watch(
+@@ -540,7 +575,7 @@ watch(
    async (loading) => {
      if (!loading) {
        await nextTick()
@@ -195,14 +193,14 @@ index ecad15a..489c3ee 100644
      }
    },
    { immediate: true }
-@@ -547,6 +582,7 @@ onMounted(() => {
+@@ -558,6 +593,7 @@ onMounted(() => {
  })
 
  onBeforeUnmount(() => {
 +  disposed = true
-   window.removeEventListener('popstate', setActiveFile)
    keyBindings.forEach((keyBindingId) => {
      removeKeyAction(keyBindingId)
+   })
 diff --git a/packages/web-app-preview/src/components/MediaControls.vue b/packages/web-app-preview/src/components/MediaControls.vue
 index 1503d99..2f4aabf 100644
 --- a/packages/web-app-preview/src/components/MediaControls.vue
@@ -250,7 +248,7 @@ index 1503d99..2f4aabf 100644
  const exitFullScreenDescription = computed(() => $gettext('Exit full screen mode'))
  const zoomModifierKey = computed(() => (isMacOs() ? '⌘' : $gettext('Ctrl')))
 diff --git a/packages/web-app-preview/src/components/Sources/MediaImage.vue b/packages/web-app-preview/src/components/Sources/MediaImage.vue
-index 08771d7..c2eadd4 100644
+index 9d90461..09520ff 100644
 --- a/packages/web-app-preview/src/components/Sources/MediaImage.vue
 +++ b/packages/web-app-preview/src/components/Sources/MediaImage.vue
 @@ -2,35 +2,44 @@
@@ -304,7 +302,7 @@ index 08771d7..c2eadd4 100644
    />
  </template>
  <script setup lang="ts">
-@@ -54,11 +63,8 @@ const { file, currentImageRotation } = defineProps<{
+@@ -55,11 +64,8 @@ const { file, currentImageRotation } = defineProps<{
    currentImageRotation: number
  }>()
 
@@ -317,7 +315,7 @@ index 08771d7..c2eadd4 100644
 
  // with an overlay slot this is a stage-filling wrapper around the still: a
  // content-sized wrapper would void the percentage max-w/max-h of its children
-@@ -70,10 +76,28 @@ const panzoom = ref<PanzoomObject>()
+@@ -71,10 +77,28 @@ const panzoom = ref<PanzoomObject>()
  // new tab doesn't run it on the app's origin either. It fills the stage and gets
  // scaled to fit, svgs without an intrinsic size (viewBox only) would otherwise
  // render at the browser's default of 300x150.
@@ -347,7 +345,7 @@ index 08771d7..c2eadd4 100644
 
  const onWheelEvent = (e: WheelEvent) => {
    e.preventDefault()
-@@ -131,10 +155,12 @@ const destroyPanzoom = () => {
+@@ -133,10 +157,12 @@ const destroyPanzoom = () => {
  }
 
  const initPanzoom = async () => {
@@ -360,7 +358,7 @@ index 08771d7..c2eadd4 100644
 
    panzoom.value = Panzoom(unref(img), {
      animate: false,
-@@ -186,6 +212,8 @@ onMounted(() => {
+@@ -187,6 +213,8 @@ onMounted(() => {
  })
 
  onBeforeUnmount(() => {
@@ -717,10 +715,10 @@ index 4306ac6..cdcd959 100644
        routes,
        translations,
 diff --git a/packages/web-app-preview/tests/unit/app.spec.ts b/packages/web-app-preview/tests/unit/app.spec.ts
-index 6179201..df8f12a 100644
+index 6faba13..199afbc 100644
 --- a/packages/web-app-preview/tests/unit/app.spec.ts
 +++ b/packages/web-app-preview/tests/unit/app.spec.ts
-@@ -501,7 +501,7 @@ describe('Preview app', () => {
+@@ -502,7 +502,7 @@ describe('Preview app', () => {
        await flushPromises()
 
        expect(getUrlForResource).toHaveBeenCalledTimes(2)
@@ -729,7 +727,7 @@ index 6179201..df8f12a 100644
        expect(wrapper.findComponent(MediaVideo).exists()).toBe(false)
        expect(wrapper.text()).toContain('Failed to load "clip.mp4"')
      })
-@@ -589,13 +589,13 @@ describe('Preview app', () => {
+@@ -623,13 +623,13 @@ describe('Preview app', () => {
          return ((wrapper.vm as any).mediaFiles as { name: string }[]).map(({ name }) => name)
        }
 
@@ -746,7 +744,7 @@ index 6179201..df8f12a 100644
 
        it('keeps the files that are shown from the original', () => {
 diff --git a/packages/web-app-preview/tests/unit/components/MediaControls.spec.ts b/packages/web-app-preview/tests/unit/components/MediaControls.spec.ts
-index b6f33ec..3307cff 100644
+index 1956462..ed7f49b 100644
 --- a/packages/web-app-preview/tests/unit/components/MediaControls.spec.ts
 +++ b/packages/web-app-preview/tests/unit/components/MediaControls.spec.ts
 @@ -8,6 +8,7 @@ import {
@@ -768,7 +766,7 @@ index b6f33ec..3307cff 100644
 +    expect(sidebar.openSideBarPanel).toHaveBeenCalledWith('details')
 +  })
    describe('previous button', () => {
-     it('exists', () => {
+     it('emits "togglePrevious"-event on click', async () => {
        const { wrapper } = getWrapper()
 diff --git a/packages/web-app-preview/tests/unit/extra/gallery.spec.ts b/packages/web-app-preview/tests/unit/extra/gallery.spec.ts
 new file mode 100644

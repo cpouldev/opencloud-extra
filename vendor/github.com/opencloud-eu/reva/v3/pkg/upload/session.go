@@ -19,12 +19,14 @@ import (
 	userpb "github.com/cs3org/go-cs3apis/cs3/identity/user/v1beta1"
 	provider "github.com/cs3org/go-cs3apis/cs3/storage/provider/v1beta1"
 	typespb "github.com/cs3org/go-cs3apis/cs3/types/v1beta1"
+	"github.com/gofrs/flock"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/renameio/v2"
 	"github.com/pkg/errors"
 	tusd "github.com/tus/tusd/v2/pkg/handler"
 
 	"github.com/opencloud-eu/reva/v3/pkg/appctx"
+	"github.com/opencloud-eu/reva/v3/pkg/audit"
 	ctxpkg "github.com/opencloud-eu/reva/v3/pkg/ctx"
 	"github.com/opencloud-eu/reva/v3/pkg/errtypes"
 	"github.com/opencloud-eu/reva/v3/pkg/storage"
@@ -68,6 +70,7 @@ type Session interface {
 	Chunk() string
 	BinPath() string
 	ExecutantUser() *userpb.User
+	AuditOrigin() (audit.RequestContext, string)
 	ProviderID() string
 	SpaceID() string
 	NodeID() string
@@ -83,6 +86,8 @@ type Session interface {
 	SetSizeDiff(d int64)
 	VersionCreated() bool
 	SetVersionCreated(v bool)
+	ObsoleteBlobID() string
+	SetObsoleteBlobID(id string)
 	Metadata() map[string]string
 	Persist(ctx context.Context) error
 	Cleanup(ctx context.Context, cleanBin, cleanInfo bool)
@@ -95,6 +100,7 @@ type Session interface {
 	SetSize(size int64)
 	SetSizeIsDeferred(value bool)
 	SetExecutant(u *userpb.User)
+	SetAuditOrigin(rc audit.RequestContext, publicShareID string)
 	TouchBin() error
 }
 
@@ -113,12 +119,37 @@ func (s *FileSession) WriteChunk(ctx context.Context, offset int64, src io.Reade
 		log.Error().Err(err).Str("uploadid", s.info.ID).Msg("WriteChunk: error opening upload file")
 		return 0, err
 	}
+	// tusd's lock only covers requests handled by this process. Requests for the same
+	// upload that another process handles on shared storage are kept out by a file lock.
+	// It is released only after the data is synced and the file closed, so the next
+	// holder sees the new size.
+	lock := flock.New(s.binPath())
+	locked, err := lock.TryLock()
+	if err != nil || !locked {
+		_ = file.Close()
+		log.Error().Err(err).Str("uploadid", s.info.ID).Msg("WriteChunk: upload file is locked by another request")
+		return 0, tusd.ErrFileLocked
+	}
 	defer func() {
 		// sync each chunk right away: the upload can be resumed after a crash, and slow
 		// disks are spared one large flush at the end of the upload
 		_ = disk.Fdatasync(file)
 		_ = file.Close()
+		_ = lock.Unlock()
 	}()
+
+	// The file is opened with O_APPEND, so a chunk always lands at the end of it. Refuse
+	// to write when that is not the offset the caller checked, e.g. because another
+	// request for the same upload has written to it since.
+	stat, err := file.Stat()
+	if err != nil {
+		log.Error().Err(err).Str("uploadid", s.info.ID).Msg("WriteChunk: error stating upload file")
+		return 0, err
+	}
+	if stat.Size() != offset {
+		log.Error().Str("uploadid", s.info.ID).Int64("offset", offset).Int64("size", stat.Size()).Msg("WriteChunk: upload file size does not match the offset")
+		return 0, tusd.ErrMismatchOffset
+	}
 
 	n, err := io.Copy(file, src)
 	if err != nil && err != io.ErrUnexpectedEOF {
@@ -320,6 +351,18 @@ func (s *FileSession) SetVersionCreated(v bool) {
 	s.info.MetaData["versionCreated"] = strconv.FormatBool(v)
 }
 
+// ObsoleteBlobID returns the blob PrepareUpload reported as replaced by this
+// upload, for the driver to delete once the new content is stored.
+func (s *FileSession) ObsoleteBlobID() string {
+	return s.info.MetaData["obsoleteBlobID"]
+}
+
+// SetObsoleteBlobID records what PrepareUpload reported. Persisted for the same
+// reason as the size diff: on the async path the commit runs in another process.
+func (s *FileSession) SetObsoleteBlobID(id string) {
+	s.info.MetaData["obsoleteBlobID"] = id
+}
+
 // SetScanData stores AV scan results on the session.
 func (s *FileSession) SetScanData(result string, date time.Time) {
 	s.info.MetaData["scanResult"] = result
@@ -365,6 +408,23 @@ func (s *FileSession) SetExecutant(u *userpb.User) {
 	s.info.Storage["UserOpaque"] = string(b)
 	g, _ := json.Marshal(u.GetGroups())
 	s.info.Storage["UserGroups"] = string(g)
+}
+
+// SetAuditOrigin stores the audit request context of the request that created
+// the upload and the public link it came through, if any. The requests that
+// send the data later carry a transfer token, which tells neither.
+func (s *FileSession) SetAuditOrigin(rc audit.RequestContext, publicShareID string) {
+	if !rc.IsZero() {
+		s.info.Storage["AuditRequest"] = rc.Encode()
+	}
+	if publicShareID != "" {
+		s.info.Storage["AuditPublicShareID"] = publicShareID
+	}
+}
+
+// AuditOrigin returns what SetAuditOrigin stored.
+func (s *FileSession) AuditOrigin() (audit.RequestContext, string) {
+	return audit.ParseRequestContext(s.info.Storage["AuditRequest"]), s.info.Storage["AuditPublicShareID"]
 }
 
 // TouchBin creates the empty staging file.

@@ -49,6 +49,7 @@ import (
 	"github.com/opencloud-eu/reva/v3/pkg/share"
 	"github.com/opencloud-eu/reva/v3/pkg/share/manager/registry"
 	"github.com/opencloud-eu/reva/v3/pkg/sharedconf"
+	"github.com/opencloud-eu/reva/v3/pkg/storagespace"
 	"github.com/opencloud-eu/reva/v3/pkg/utils"
 )
 
@@ -71,6 +72,7 @@ type config struct {
 	Drivers               map[string]map[string]interface{} `mapstructure:"drivers"`
 	GatewayAddr           string                            `mapstructure:"gateway_addr"`
 	AllowedPathsForShares []string                          `mapstructure:"allowed_paths_for_shares"`
+	DisableNewUserShares  bool                              `mapstructure:"disable_new_user_shares" docs:"false;Reject the creation of new user and group shares. Existing shares and space memberships are not affected."`
 }
 
 func (c *config) init() {
@@ -83,6 +85,7 @@ type service struct {
 	sm                    share.Manager
 	gatewaySelector       pool.Selectable[gateway.GatewayAPIClient]
 	allowedPathsForShares []*regexp.Regexp
+	disableNewUserShares  bool
 }
 
 func getShareManager(c *config, logger *zerolog.Logger) (share.Manager, error) {
@@ -143,15 +146,16 @@ func NewDefault(m map[string]any, ss *grpc.Server, logger *zerolog.Logger) (rgrp
 		return nil, err
 	}
 
-	return New(gatewaySelector, sm, allowedPathsForShares), nil
+	return New(gatewaySelector, sm, allowedPathsForShares, c.DisableNewUserShares), nil
 }
 
 // New creates a new user share provider svc
-func New(gatewaySelector pool.Selectable[gateway.GatewayAPIClient], sm share.Manager, allowedPathsForShares []*regexp.Regexp) rgrpc.Service {
+func New(gatewaySelector pool.Selectable[gateway.GatewayAPIClient], sm share.Manager, allowedPathsForShares []*regexp.Regexp, disableNewUserShares bool) rgrpc.Service {
 	service := &service{
 		sm:                    sm,
 		gatewaySelector:       gatewaySelector,
 		allowedPathsForShares: allowedPathsForShares,
+		disableNewUserShares:  disableNewUserShares,
 	}
 
 	return service
@@ -264,6 +268,13 @@ func (s *service) CreateShare(ctx context.Context, req *collaboration.CreateShar
 
 	isSpaceRoot := utils.IsSpaceRoot(sRes.GetInfo())
 	var noEvent bool
+
+	// space memberships are managed via shares on the space root, they are not affected
+	if s.disableNewUserShares && !isSpaceRoot {
+		return &collaboration.CreateShareResponse{
+			Status: status.NewPermissionDenied(ctx, nil, "creating new user shares is disabled"),
+		}, nil
+	}
 
 	if isSpaceRoot {
 		if sRes.GetInfo().GetSpace().GetSpaceType() == _spaceTypePersonal || sRes.GetInfo().GetSpace().GetSpaceType() == _spaceTypeVirtual {
@@ -496,6 +507,7 @@ func (s *service) RemoveShare(ctx context.Context, req *collaboration.RemoveShar
 		opaque = utils.AppendJSONToOpaque(opaque, "granteegroupid", share.GetGrantee().GetGroupId())
 	}
 	opaque = utils.AppendJSONToOpaque(opaque, "shareid", share.GetId())
+	opaque = utils.AppendJSONToOpaque(opaque, "permissions", share.GetPermissions().GetPermissions())
 
 	return &collaboration.RemoveShareResponse{
 		Opaque: opaque,
@@ -553,7 +565,7 @@ func (s *service) UpdateShare(ctx context.Context, req *collaboration.UpdateShar
 	if err != nil {
 		return &collaboration.UpdateShareResponse{
 			Status: status.NewInternal(ctx, "failed check user permission to write share"),
-		}, err
+		}, nil
 	}
 	if !ok {
 		return &collaboration.UpdateShareResponse{
@@ -603,7 +615,7 @@ func (s *service) UpdateShare(ctx context.Context, req *collaboration.UpdateShar
 		log.Err(err).Interface("resource_id", req.GetShare().GetResourceId()).Msg("failed to stat resource to share")
 		return &collaboration.UpdateShareResponse{
 			Status: status.NewInternal(ctx, "failed to stat shared resource"),
-		}, err
+		}, nil
 	}
 	// the requesting user needs to be either the Owner/Creator of the share or have the UpdateGrant permissions on the Resource
 	switch {
@@ -614,7 +626,7 @@ func (s *service) UpdateShare(ctx context.Context, req *collaboration.UpdateShar
 	default:
 		return &collaboration.UpdateShareResponse{
 			Status: status.NewPermissionDenied(ctx, nil, "no permission to remove grants on shared resource"),
-		}, err
+		}, nil
 	}
 
 	// resharing is forbidden for not space roots
@@ -764,6 +776,15 @@ func (s *service) UpdateReceivedShare(ctx context.Context, req *collaboration.Up
 		}
 	}
 
+	// the audit tells an accept from a hide or a rename, which send the state
+	// the share already has
+	var opaque *typesv1beta1.Opaque
+	if storagespace.ContextWantsItem(ctx) && slices.Contains(req.GetUpdateMask().GetPaths(), _fieldMaskPathState) {
+		if prev, err := s.sm.GetReceivedShare(ctx, &collaboration.ShareReference{Spec: &collaboration.ShareReference_Id{Id: req.GetShare().GetShare().GetId()}}); err == nil {
+			opaque = utils.AppendPlainToOpaque(opaque, "previousstate", prev.GetState().String())
+		}
+	}
+
 	var uid userpb.UserId
 	_ = utils.ReadJSONFromOpaque(req.Opaque, "userid", &uid)
 	updatedShare, err := s.sm.UpdateReceivedShare(ctx, req.Share, req.UpdateMask, &uid)
@@ -772,6 +793,7 @@ func (s *service) UpdateReceivedShare(ctx context.Context, req *collaboration.Up
 		return &collaboration.UpdateReceivedShareResponse{
 			Status: status.NewOK(ctx),
 			Share:  updatedShare,
+			Opaque: opaque,
 		}, nil
 	case errtypes.NotFound:
 		return &collaboration.UpdateReceivedShareResponse{

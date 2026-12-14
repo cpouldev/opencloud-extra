@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/opencloud-eu/web.git",
-  "version": "v8.3.0",
-  "commit": "ce856ac246eaafb63fe2d7d78402168d668f3376",
-  "packageManager": "pnpm@11.28.12"
+  "version": "v9.0.0",
+  "commit": "c2e1a30994f6bb9c8983c8569108669d0c658369",
+  "packageManager": "pnpm@12.25.1"
 }

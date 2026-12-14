@@ -30,7 +30,6 @@ use Psr\Http\Message\ResponseInterface;
 use TestHelpers\HttpRequestHelper;
 use TestHelpers\WebDavHelper;
 use TestHelpers\GraphHelper;
-use TestHelpers\OcHelper;
 use TestHelpers\BehatHelper;
 use TestHelpers\WaitHelper;
 use Behat\Step\Given;
@@ -119,6 +118,11 @@ class SpacesContext implements Context {
 	private array $availableSpaces = [];
 
 	/**
+	 * Personal spaces fetched in this scenario, by the id of their owner
+	 */
+	private array $personalSpaces = [];
+
+	/**
 	 * @return array
 	 */
 	public function getAvailableSpaces(): array {
@@ -196,8 +200,15 @@ class SpacesContext implements Context {
 		}
 		// If it's a personal space and not found in the getCreatedSpace() — fetch via Graph API
 		// GET /graph/v1.0/users/{userId}?$select=&$expand=drive
+		// The personal space of a user doesn't change in a scenario, so it is fetched only once.
+		// It is remembered by the id of the user, so that a user who was deleted and created
+		// again gets the new space.
 		if ($spaceName === "Personal" && $user !== 'admin') {
-			return $this->getPersonalSpace($user);
+			$userId = $this->featureContext->getAttributeOfCreatedUser($user, 'id');
+			if (!$userId) {
+				return $this->getPersonalSpace($user);
+			}
+			return $this->personalSpaces[$userId] ??= $this->getPersonalSpace($user);
 		}
 		// If the space is not found in the getCreatedSpace() and it's not personal — call API to list available spaces
 		// Admin: GET /graph/v1.0/drives
@@ -249,8 +260,7 @@ class SpacesContext implements Context {
 			$this->featureContext->getStepLineRef(),
 			$user,
 			$this->featureContext->getPasswordForUser($user),
-			$this->featureContext->getAttributeOfCreatedUser($user, 'id'),
-			$this->featureContext->getStepLineRef()
+			$this->featureContext->getAttributeOfCreatedUser($user, 'id')
 		);
 
 		$space = json_decode($resource->getBody()->getContents(), true);
@@ -522,6 +532,10 @@ class SpacesContext implements Context {
 	 * @throws GuzzleException
 	 */
 	public function getEtagOfASpace(string $user, string $spaceName): string {
+		// the eTag changes with every change in the space: don't take it from the remembered personal space
+		if ($spaceName === "Personal" && $user !== 'admin' && $this->getCreatedSpace($spaceName) === null) {
+			return $this->getPersonalSpace($user)["root"]["eTag"];
+		}
 		return $this->getSpaceByName($user, $spaceName)["root"]["eTag"];
 	}
 
@@ -1073,14 +1087,14 @@ class SpacesContext implements Context {
 		TableNode $expectedFiles
 	): void {
 		$space = $this->getSpaceByName($user, $spaceName);
-		$this->featureContext->setResponse($this->propfindSpace($user, $spaceName));
 		$this->featureContext->propfindResultShouldContainEntries(
 			$shouldOrNot,
 			$expectedFiles,
 			$user,
 			'PROPFIND',
 			'',
-			$space['id']
+			$space['id'],
+			$this->propfindSpace($user, $spaceName)
 		);
 	}
 
@@ -1105,14 +1119,14 @@ class SpacesContext implements Context {
 		TableNode $expectedFiles
 	): void {
 		$space = $this->getSpaceByName($user, $spaceName);
-		$this->featureContext->setResponse($this->propfindSpace($user, $spaceName, $folderPath));
 		$this->featureContext->propfindResultShouldContainEntries(
 			$shouldOrNot,
 			$expectedFiles,
 			$this->featureContext->getActualUsername($user),
 			'PROPFIND',
 			$folderPath,
-			$space['id']
+			$space['id'],
+			$this->propfindSpace($user, $spaceName, $folderPath)
 		);
 	}
 
@@ -2525,7 +2539,7 @@ class SpacesContext implements Context {
 	 * @throws GuzzleException
 	 * @return void
 	 */
-	#[Given('user :user renames file with id :fileId to :destinationFile inside space :spaceName')]
+	#[When('user :user renames file with id :fileId to :destinationFile inside space :spaceName')]
 	public function userRenamesFileWithIdToInsideSpace(
 		string $user,
 		string $fileId,
@@ -4854,6 +4868,223 @@ class SpacesContext implements Context {
 		$this->featureContext->assertJsonDocumentMatchesSchema(
 			$this->featureContext->getJsonDecodedResponseBodyContent($response),
 			$schema
+		);
+	}
+
+	/**
+	 * Sends a WebDAV request to the space of the owner of a received share,
+	 * using the drive id that the sharee gets from the sharedWithMe list
+	 *
+	 * @param string $user
+	 * @param string $method
+	 * @param string $share
+	 * @param string $path
+	 * @param array $headers
+	 * @param string|null $body
+	 *
+	 * @return ResponseInterface
+	 * @throws GuzzleException
+	 */
+	private function sendRequestToSpaceOfShareOwner(
+		string $user,
+		string $method,
+		string $share,
+		string $path,
+		array $headers = [],
+		?string $body = null
+	): ResponseInterface {
+		return WebDavHelper::makeDavRequest(
+			$this->featureContext->getBaseUrl(),
+			$this->featureContext->getActualUsername($user),
+			$this->featureContext->getPasswordForUser($user),
+			$method,
+			$path,
+			$headers,
+			$this->getSharesRemoteItemParentDriveId($user, $share),
+			$this->featureContext->getStepLineRef(),
+			$body,
+			WebDavHelper::DAV_VERSION_SPACES
+		);
+	}
+
+	/**
+	 * @param string $user
+	 * @param string $share
+	 *
+	 * @return void
+	 * @throws GuzzleException
+	 */
+	#[When('user :user lists the content of the space of the owner of share :share using the WebDAV API')]
+	public function userListsTheContentOfTheSpaceOfTheOwnerOfShare(string $user, string $share): void {
+		$this->featureContext->setResponse($this->sendRequestToSpaceOfShareOwner($user, 'PROPFIND', $share, '', ['Depth' => '1']));
+	}
+
+	/**
+	 * @param string $user
+	 * @param string $file
+	 * @param string $share
+	 *
+	 * @return void
+	 * @throws GuzzleException
+	 */
+	#[When('user :user downloads file :file from the space of the owner of share :share using the WebDAV API')]
+	public function userDownloadsFileFromTheSpaceOfTheOwnerOfShare(string $user, string $file, string $share): void {
+		$this->featureContext->setResponse($this->sendRequestToSpaceOfShareOwner($user, 'GET', $share, $file));
+	}
+
+	/**
+	 * @param string $user
+	 * @param string $content
+	 * @param string $file
+	 * @param string $share
+	 *
+	 * @return void
+	 * @throws GuzzleException
+	 */
+	#[When('user :user uploads content :content to file :file in the space of the owner of share :share using the WebDAV API')]
+	public function userUploadsContentToFileInTheSpaceOfTheOwnerOfShare(
+		string $user,
+		string $content,
+		string $file,
+		string $share
+	): void {
+		$this->featureContext->setResponse($this->sendRequestToSpaceOfShareOwner($user, 'PUT', $share, $file, [], $content));
+	}
+
+	/**
+	 * @param string $user
+	 * @param string $folder
+	 * @param string $share
+	 *
+	 * @return void
+	 * @throws GuzzleException
+	 */
+	#[When('user :user creates folder :folder in the space of the owner of share :share using the WebDAV API')]
+	public function userCreatesFolderInTheSpaceOfTheOwnerOfShare(string $user, string $folder, string $share): void {
+		$this->featureContext->setResponse($this->sendRequestToSpaceOfShareOwner($user, 'MKCOL', $share, $folder));
+	}
+
+	/**
+	 * @param string $user
+	 * @param string $file
+	 * @param string $share
+	 *
+	 * @return void
+	 * @throws GuzzleException
+	 */
+	#[When('user :user deletes file :file from the space of the owner of share :share using the WebDAV API')]
+	public function userDeletesFileFromTheSpaceOfTheOwnerOfShare(string $user, string $file, string $share): void {
+		$this->featureContext->setResponse($this->sendRequestToSpaceOfShareOwner($user, 'DELETE', $share, $file));
+	}
+
+	/**
+	 * @param string $user
+	 * @param string $method COPY or MOVE
+	 * @param string $file
+	 * @param string $share
+	 * @param string $destination
+	 *
+	 * @return ResponseInterface
+	 * @throws GuzzleException
+	 */
+	private function copyOrMoveOutOfShareToSpaceOfShareOwner(
+		string $user,
+		string $method,
+		string $file,
+		string $share,
+		string $destination
+	): ResponseInterface {
+		$driveId = $this->getSharesRemoteItemParentDriveId($user, $share);
+		$destinationUrl = $this->featureContext->getBaseUrl() . '/'
+			. WebDavHelper::getDavPath(WebDavHelper::DAV_VERSION_SPACES, $driveId) . '/' . $destination;
+		return WebDavHelper::makeDavRequest(
+			$this->featureContext->getBaseUrl(),
+			$this->featureContext->getActualUsername($user),
+			$this->featureContext->getPasswordForUser($user),
+			$method,
+			$file,
+			['Destination' => $destinationUrl],
+			$this->getSharesRemoteItemId($user, $share),
+			$this->featureContext->getStepLineRef(),
+			null,
+			WebDavHelper::DAV_VERSION_SPACES
+		);
+	}
+
+	/**
+	 * @param string $user
+	 * @param string $file
+	 * @param string $share
+	 * @param string $destination
+	 *
+	 * @return void
+	 * @throws GuzzleException
+	 */
+	#[When('user :user tries to copy file :file from share :share to :destination in the space of the owner using the WebDAV API')]
+	public function userTriesToCopyFileFromShareToTheSpaceOfTheOwner(
+		string $user,
+		string $file,
+		string $share,
+		string $destination
+	): void {
+		$this->featureContext->setResponse($this->copyOrMoveOutOfShareToSpaceOfShareOwner($user, 'COPY', $file, $share, $destination));
+	}
+
+	/**
+	 * @param string $user
+	 * @param string $file
+	 * @param string $share
+	 * @param string $destination
+	 *
+	 * @return void
+	 * @throws GuzzleException
+	 */
+	#[When('user :user tries to move file :file from share :share to :destination in the space of the owner using the WebDAV API')]
+	public function userTriesToMoveFileFromShareToTheSpaceOfTheOwner(
+		string $user,
+		string $file,
+		string $share,
+		string $destination
+	): void {
+		$this->featureContext->setResponse($this->copyOrMoveOutOfShareToSpaceOfShareOwner($user, 'MOVE', $file, $share, $destination));
+	}
+
+	/**
+	 * @param string $user
+	 * @param string $file
+	 * @param string $share
+	 * @param string $destination
+	 * @param string $destinationShare
+	 *
+	 * @return void
+	 * @throws GuzzleException
+	 */
+	#[When('user :user moves file :file from share :share to :destination in share :destinationShare using the WebDAV API')]
+	public function userMovesFileFromShareToShare(
+		string $user,
+		string $file,
+		string $share,
+		string $destination,
+		string $destinationShare
+	): void {
+		$destinationUrl = $this->featureContext->getBaseUrl() . '/'
+			. WebDavHelper::getDavPath(
+				WebDavHelper::DAV_VERSION_SPACES,
+				$this->getSharesRemoteItemId($user, $destinationShare)
+			) . '/' . $destination;
+		$this->featureContext->setResponse(
+			WebDavHelper::makeDavRequest(
+				$this->featureContext->getBaseUrl(),
+				$this->featureContext->getActualUsername($user),
+				$this->featureContext->getPasswordForUser($user),
+				'MOVE',
+				$file,
+				['Destination' => $destinationUrl],
+				$this->getSharesRemoteItemId($user, $share),
+				$this->featureContext->getStepLineRef(),
+				null,
+				WebDavHelper::DAV_VERSION_SPACES
+			)
 		);
 	}
 }

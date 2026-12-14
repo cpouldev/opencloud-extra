@@ -75,7 +75,7 @@ func (g BaseGraphService) CS3ReceivedSharesToDriveItems(ctx context.Context, rec
 		return nil, err
 	}
 
-	return cs3ReceivedSharesToDriveItems(ctx, g.logger, gatewayClient, g.identityCache, receivedShares, g.availableRoles)
+	return cs3ReceivedSharesToDriveItems(ctx, g.logger, gatewayClient, g.identityCache, receivedShares, g.availableRoles, g.config.ReceivedSharesStatTimeout)
 }
 
 func (g BaseGraphService) CS3ReceivedOCMSharesToDriveItems(ctx context.Context, receivedShares []*ocm.ReceivedShare) ([]libregraph.DriveItem, error) {
@@ -216,7 +216,7 @@ func (g BaseGraphService) cs3SpacePermissionsToLibreGraph(ctx context.Context, s
 	return permissions, len(permissions)
 }
 
-func (g BaseGraphService) libreGraphPermissionFromCS3PublicShare(createdLink *link.PublicShare) (*libregraph.Permission, error) {
+func (g BaseGraphService) libreGraphPermissionFromCS3PublicShare(ctx context.Context, createdLink *link.PublicShare) (*libregraph.Permission, error) {
 	webURL, err := url.Parse(g.config.Spaces.WebDavBase)
 	if err != nil {
 		g.logger.Error().
@@ -249,6 +249,20 @@ func (g BaseGraphService) libreGraphPermissionFromCS3PublicShare(createdLink *li
 	}
 
 	perm.SetHasPassword(createdLink.GetPasswordProtected())
+
+	if creator := createdLink.GetCreator(); creator != nil {
+		identity, err := cs3UserIdToIdentity(ctx, g.identityCache, creator)
+		if err != nil {
+			g.logger.Warn().Err(err).Str("userid", creator.GetOpaqueId()).Msg("could not get creator of the link")
+		}
+		perm.SetInvitation(
+			libregraph.SharingInvitation{
+				InvitedBy: &libregraph.IdentitySet{
+					User: &identity,
+				},
+			},
+		)
+	}
 
 	return perm, nil
 }
@@ -619,7 +633,11 @@ func (g BaseGraphService) cs3UserShareToPermission(ctx context.Context, share *c
 	perm.SetGrantedToV2(grantedTo)
 	if share.GetCreator() != nil {
 		cs3Identity, err := cs3UserIdToIdentity(ctx, g.identityCache, share.GetCreator())
-		if err != nil {
+		switch {
+		case errors.Is(err, identity.ErrNotFound):
+			g.logger.Warn().Str("userid", share.GetCreator().GetOpaqueId()).Msg("Creator not found by id")
+			// The creator does not seem to exist anymore, keep the permission with the creator's id only
+		case err != nil:
 			return nil, errorcode.New(errorcode.GeneralException, err.Error())
 		}
 		perm.SetInvitation(
@@ -704,7 +722,11 @@ func (g BaseGraphService) cs3OCMShareToPermission(ctx context.Context, share *oc
 	perm.SetGrantedToV2(grantedTo)
 	if share.GetCreator() != nil {
 		cs3Identity, err := cs3UserIdToIdentity(ctx, g.identityCache, share.GetCreator())
-		if err != nil {
+		switch {
+		case errors.Is(err, identity.ErrNotFound):
+			g.logger.Warn().Str("userid", share.GetCreator().GetOpaqueId()).Msg("Creator not found by id")
+			// The creator does not seem to exist anymore, keep the permission with the creator's id only
+		case err != nil:
 			return nil, errorcode.New(errorcode.GeneralException, err.Error())
 		}
 		perm.SetInvitation(
@@ -769,7 +791,7 @@ func (g BaseGraphService) cs3PublicSharesToDriveItems(ctx context.Context, share
 				}
 				for _, share := range sharesByResource.Shares {
 
-					perm, err := g.libreGraphPermissionFromCS3PublicShare(share)
+					perm, err := g.libreGraphPermissionFromCS3PublicShare(ctx, share)
 					if err != nil {
 						g.logger.Error().Err(err).Interface("Link", sharesByResource.ResourceID).Msg("could not convert link to libregraph")
 						return err
@@ -1034,7 +1056,7 @@ func (g BaseGraphService) getPermissionByID(ctx context.Context, permissionID st
 	switch {
 	case err == nil:
 		// the id is referencing a public share
-		permission, err := g.libreGraphPermissionFromCS3PublicShare(publicShare)
+		permission, err := g.libreGraphPermissionFromCS3PublicShare(ctx, publicShare)
 		if err != nil {
 			return nil, nil, err
 		}

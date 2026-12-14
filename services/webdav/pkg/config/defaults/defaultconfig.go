@@ -8,6 +8,7 @@ import (
 	"github.com/opencloud-eu/opencloud/pkg/shared"
 	"github.com/opencloud-eu/opencloud/pkg/structs"
 	"github.com/opencloud-eu/opencloud/services/webdav/pkg/config"
+	"github.com/opencloud-eu/opencloud/services/webdav/pkg/thumbnail"
 )
 
 // FullDefaultConfig returns a fully initialized default configuration
@@ -44,6 +45,9 @@ func DefaultConfig() *config.Config {
 		OpenCloudPublicURL: "https://localhost:9200",
 		WebdavNamespace:    "/users/{{.Id.OpaqueId}}",
 		RevaGateway:        shared.DefaultRevaConfig().Address,
+
+		TikaThumbnailPreset:    "thumbnail",
+		TikaThumbnailMimeTypes: thumbnail.DefaultTikaTypes,
 
 		Thumbnails: config.Thumbnails{
 			ExtraRenderer:              "opencloud-extra-thumbnail",
@@ -82,6 +86,8 @@ func Sanitize(cfg *config.Config) {
 	if cfg.HTTP.Root != "/" {
 		cfg.HTTP.Root = strings.TrimSuffix(cfg.HTTP.Root, "/")
 	}
+
+	cfg.TikaThumbnailPreset = strings.TrimSpace(cfg.TikaThumbnailPreset)
 
 	// a yaml configuration that joined the resolutions into one entry kept
 	// working in the thumbnails service, so it keeps working here

@@ -31,7 +31,7 @@ func TestExtraPreviewMetadata(t *testing.T) {
 			item := libregraph.DriveItem{}
 			item.SetName(tc.name)
 			item.SetFile(libregraph.OpenGraphFile{MimeType: &tc.mime})
-			setShareThumbnails(&item, "storage$space!file", "https://cloud.example.test", thumbnail.NewSourceTypes(nil))
+			setDriveItemThumbnailsByID(&item, "storage$space!file", "https://cloud.example.test", thumbnail.NewSourceTypes(nil))
 			if (len(item.GetThumbnails()) > 0) != tc.preview {
 				t.Fatalf("shared file preview available = %v, want %v", len(item.GetThumbnails()) > 0, tc.preview)
 			}
@@ -61,7 +61,7 @@ func TestConfiguredPreviewMetadata(t *testing.T) {
 			item := libregraph.DriveItem{}
 			item.SetName("custom.asset")
 			item.SetFile(libregraph.OpenGraphFile{MimeType: &mimeType})
-			setShareThumbnails(&item, "storage$space!file", "https://cloud.example.test", sourceTypes)
+			setDriveItemThumbnailsByID(&item, "storage$space!file", "https://cloud.example.test", sourceTypes)
 			if (len(item.GetThumbnails()) > 0) != tc.preview {
 				t.Fatalf("shared file preview available = %v, want %v", len(item.GetThumbnails()) > 0, tc.preview)
 			}
