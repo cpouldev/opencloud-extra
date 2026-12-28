@@ -44,8 +44,8 @@ export function canPreviewFallback(resource) {
 export function conversionHint(resource) {
   const extension = extensionOf(resource)
   if (extension === 'ai') return 'Illustrator files must be saved with Create PDF Compatible File enabled.'
-  if (extension === 'blend') return 'Save a thumbnail in Blender or include visible geometry in the scene.'
-  if (extension === 'glb') return 'Use a self-contained GLB with visible geometry or an embedded thumbnail.'
+  if (extension === 'blend') return 'Save a thumbnail in Blender. If the scene has visible geometry, ask your administrator to check the server’s model renderer.'
+  if (extension === 'glb') return 'Use a self-contained GLB or embed a thumbnail. If the model already includes its geometry and textures, ask your administrator to check the server’s model renderer.'
   if (['psd', 'psb'].includes(extension)) return 'Photoshop files need a saved composite image. Save with Maximize Compatibility enabled.'
   if (['kra', 'ora', 'sketch'].includes(extension)) return 'This file must contain an embedded preview.'
   return 'The file may use an unsupported format variant, exceed the rendering limits, or be damaged.'

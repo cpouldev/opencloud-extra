@@ -7,7 +7,7 @@ FROM alpine:3.24 AS runtime-deps
 RUN apk add --no-cache \
       attr bash ca-certificates curl inotify-tools libc6-compat mailcap patch tree \
       python3 python3-zstd py3-pillow py3-fonttools py3-brotli \
-      blender-headless py3-numpy setpriv util-linux-misc \
+      blender-headless py3-numpy py3-libseccomp setpriv \
       ffmpeg \
       vips vips-tools \
       libheif-libde265 libheif-dav1d libheif-aom libheif-x265 \

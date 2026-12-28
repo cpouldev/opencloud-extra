@@ -96,7 +96,7 @@ stable distribution as upstream. In particular, codec plugins are explicit:
 | Office documents | `libreoffice-writer`, `libreoffice-calc`, `libreoffice-impress`, `libreoffice-draw` |
 | Camera RAW | `libraw-tools` (`simple_dcraw`, `dcraw_emu`) |
 | RAR comics | `libarchive-tools` (`bsdtar`) |
-| Model previews | `blender-headless`, `py3-numpy`, `python3-zstd`, `setpriv` and `util-linux-misc` (`enosys`) |
+| Model previews | `blender-headless`, `py3-numpy`, `python3-zstd`, `setpriv` and `py3-libseccomp` |
 | Font specimens, text and archive previews | `python3`, `py3-pillow`, `py3-fonttools`, `py3-brotli` |
 | Font fallbacks | `font-dejavu`, `font-noto`, `font-liberation`, `font-carlito` |
 
@@ -125,12 +125,17 @@ limits the JSON chunk to 8 MiB and reads only the referenced image bytes from
 the binary chunk. Stored images retain their available detail.
 
 The static fallback runs Blender with factory settings, automatic scripts
-disabled and offline mode enabled. `enosys` prevents socket creation and
-`setpriv` uses Landlock to restrict file reads to runtime files, the input
-and the private work directory. Only that directory is writable. The worker
-fails closed if the host kernel or container profile cannot apply these
-restrictions. Use a host with Landlock support for the truncate right and
-seccomp filtering enabled.
+disabled and offline mode enabled. The worker queries the host's
+[Landlock ABI](https://docs.kernel.org/userspace-api/landlock.html#backward-and-forward-compatibility)
+before asking `setpriv` to enforce filesystem restrictions. Blender can read
+its runtime files, the input and the private work directory. Only the work
+directory is writable. A seccomp filter blocks socket creation. On hosts
+without Landlock's truncate right, including Linux 6.1, the filter also
+blocks direct truncation and read-only opens that would truncate files.
+
+The worker skips rendering if it cannot apply the sandbox. Saved thumbnails
+still work. If a valid model fails to open, check the WebDAV log for
+`could not obtain source image for thumbnail` and the renderer error.
 
 Rendering uses two CPU threads, a 60-second subprocess deadline and the
 existing 2 GiB process address-space limit. The preview scene accepts up to

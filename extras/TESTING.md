@@ -65,7 +65,9 @@ deliberately excluded as described above. Web validation is covered below.
   OpenCloud startup with disposable configuration.
 - Saved GLB and Blender previews, bounded headers, and sandboxed rendering of
   off-center geometry without a camera or lights. A Blender file containing
-  only a link to a neighboring project cannot use its geometry.
+  only a link to a neighboring project cannot use its geometry. Sandbox
+  tests exercise older Landlock permission sets and verify that the worker
+  cannot create sockets, read neighboring files or truncate the input.
 - Authenticated live uploads of GLB, Blender, SVG, PSD, AI, WOFF2 and HEVC MP4, decoded thumbnail
   output, WebDAV/Graph preview metadata, and denial of anonymous thumbnail access.
 

@@ -47,10 +47,11 @@ afterEach(() => {
 })
 
 describe('native preview integration', () => {
-  it.each(['scene.GLB', 'project.BLEND'])('offers a native preview and explains missing artwork for %s', (name) => {
+  it.each(['scene.GLB', 'project.BLEND'])('explains saved thumbnails and server rendering failures for %s', (name) => {
     const resource = { name }
     expect(previewExtensions).toContain(extensionOf(resource))
     expect(conversionHint(resource)).toMatch(/thumbnail|embedded preview/i)
+    expect(conversionHint(resource)).toContain('server')
   })
 
   it.each([

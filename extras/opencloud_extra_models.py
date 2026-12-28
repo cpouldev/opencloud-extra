@@ -1,8 +1,11 @@
 """Prefer a saved preview. Only run Blender for a model that needs a still."""
 
 import base64
+import ctypes
+import errno
 import gzip
 import json
+import os
 from pathlib import Path
 import re
 import struct
@@ -106,6 +109,60 @@ def glb_thumbnail(stream, size, limit):
     return stream.read(count), IMAGE_SUFFIX[image["mimeType"]]
 
 
+def landlock_abi():
+    import seccomp
+
+    # Query the running kernel, which may be older than the container's headers.
+    syscall = seccomp.resolve_syscall(seccomp.Arch.NATIVE, "landlock_create_ruleset")
+    abi = ctypes.CDLL(None, use_errno=True).syscall(syscall, None, 0, 1)  # LANDLOCK_CREATE_RULESET_VERSION
+    if abi < 0:
+        raise OSError(ctypes.get_errno(), "cannot query the Landlock ABI")
+    return abi
+
+
+def model_sandbox(renderer, script, abi):
+    import seccomp
+
+    if abi < 1:
+        raise ValueError("model rendering requires Landlock")
+    rights = ("execute,write-file,read-file,read-dir,remove-dir,remove-file,make-char,"
+              "make-dir,make-reg,make-sock,make-fifo,make-block,make-sym")
+    scratch = "read-file,read-dir,write-file,make-reg,make-dir,remove-file,remove-dir"
+    policy = seccomp.SyscallFilter(defaction=seccomp.ALLOW)
+    policy.add_rule(seccomp.ERRNO(errno.ENOSYS), "socket")
+    if abi >= 2:
+        rights += ",refer"
+    if abi >= 3:
+        rights += ",truncate"
+        scratch += ",truncate"
+    else:
+        # Older Landlock cannot mediate truncation. Block direct truncation
+        # and read-only opens with O_TRUNC. Landlock checks writable opens.
+        # openat2 uses a pointer for flags, which seccomp cannot inspect.
+        for name in ("truncate", "ftruncate", "openat2", "io_uring_setup"):
+            policy.add_rule(seccomp.ERRNO(errno.ENOSYS), name)
+        for name, index in (("open", 1), ("openat", 2)):
+            if seccomp.resolve_syscall(seccomp.Arch.NATIVE, name) >= 0:
+                policy.add_rule(seccomp.ERRNO(errno.EACCES), name, seccomp.Arg(
+                    index, seccomp.MASKED_EQ, os.O_ACCMODE | os.O_TRUNC, os.O_RDONLY | os.O_TRUNC))
+    if abi >= 5:
+        rights += ",ioctl-dev"
+
+    filters = renderer.work / "model.bpf"
+    with filters.open("wb") as stream:
+        policy.export_bpf(stream)
+    return [
+        "setpriv", "--no-new-privs", "--seccomp-filter", filters, "--landlock-access", "fs:" + rights,
+        "--landlock-rule", "path-beneath:read-file,execute:/usr/bin/blender-headless",
+        "--landlock-rule", "path-beneath:read-file,read-dir,execute:/lib",
+        "--landlock-rule", "path-beneath:read-file,read-dir:/usr/lib",
+        "--landlock-rule", "path-beneath:read-file,read-dir:/usr/share/blender",
+        "--landlock-rule", f"path-beneath:read-file:{script}",
+        "--landlock-rule", f"path-beneath:read-file:{renderer.source}",
+        "--landlock-rule", f"path-beneath:{scratch}:{renderer.work}",
+    ]
+
+
 def render_model(kind, renderer, limit):
     if renderer.source.suffix.lower() != "." + kind:
         raise ValueError("model type does not match the file extension")
@@ -128,15 +185,7 @@ def render_model(kind, renderer, limit):
     script = Path(__file__).with_name("opencloud_extra_blender.py")
     destination = renderer.work / "model.png"
     renderer.run([
-        "enosys", "-s", "socket", "--", "setpriv", "--no-new-privs", "--landlock-access", "fs",
-        "--landlock-rule", "path-beneath:read-file,execute:/usr/bin/blender-headless",
-        "--landlock-rule", "path-beneath:read-file,read-dir,execute:/lib",
-        "--landlock-rule", "path-beneath:read-file,read-dir:/usr/lib",
-        "--landlock-rule", "path-beneath:read-file,read-dir:/usr/share/blender",
-        "--landlock-rule", f"path-beneath:read-file:{script}",
-        "--landlock-rule", f"path-beneath:read-file:{renderer.source}",
-        "--landlock-rule", "path-beneath:read-file,read-dir,write-file,truncate,make-reg,"
-                           f"make-dir,remove-file,remove-dir:{renderer.work}",
+        *model_sandbox(renderer, script, landlock_abi()),
         "/usr/bin/blender-headless", "--background", "--factory-startup", "--disable-autoexec",
         "--disable-depsgraph-on-file-load", "--offline-mode", "--threads", "2",
         "--python-exit-code", "1", "--python", script, "--", renderer.source, destination, renderer.size,

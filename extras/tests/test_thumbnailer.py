@@ -431,7 +431,7 @@ class RendererTests(unittest.TestCase):
         self.assertGreater(image.convert("RGB").getpixel((image.width // 2, image.height // 2))[0], 240)
 
     def test_blender_saved_thumbnail_and_static_model_fallbacks(self):
-        self.require("blender-headless", "setpriv", "enosys")
+        self.require("blender-headless", "setpriv")
         command(["blender-headless", "--background", "--factory-startup", "--disable-autoexec",
                  "--offline-mode", "--python-exit-code", "1", "--python",
                  Path(__file__).with_name("model_fixtures.py"), "--", self.root])
@@ -446,6 +446,53 @@ class RendererTests(unittest.TestCase):
                 self.assertGreater(red, max(green, blue) + 60)
                 self.assertNotEqual(image.getpixel((0, 0)), image.getpixel((128, 128)))
         self.assertIn("thumbnail unavailable", self.render(self.root / "linked.blend", "blend", success=False))
+
+    def test_blender_sandbox_on_older_landlock_abis(self):
+        self.require("blender-headless", "setpriv")
+        spec = importlib.util.spec_from_file_location("models", SCRIPT.with_name("opencloud_extra_models.py"))
+        models = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(models)
+        work = self.root / "work"
+        work.mkdir()
+        source = self.root / "input.glb"
+        other = self.root / "other"
+        source.write_bytes(b"input")
+        other.write_bytes(b"private")
+        renderer = thumbnailer.Renderer(source, self.root / "output.png", 256, work)
+        script = SCRIPT.with_name("opencloud_extra_blender.py")
+        with self.assertRaises(ValueError):
+            models.model_sandbox(renderer, script, 0)
+        # Exercise the actual filters even on a CI host with newer rights.
+        native = models.landlock_abi()
+        for abi in sorted({1, 2, 3, native}):
+            if abi > native:
+                continue
+            with self.subTest(abi=abi):
+                args = models.model_sandbox(renderer, script, abi)
+                rights = args[args.index("--landlock-access") + 1]
+                self.assertEqual("refer" in rights, abi >= 2)
+                self.assertEqual("truncate" in rights, abi >= 3)
+                self.assertEqual("ioctl-dev" in rights, abi >= 5)
+                # Permit just this interpreter to probe the same sandbox as Blender.
+                command([*args, "--landlock-rule", f"path-beneath:read-file,execute:{sys.executable}",
+                         sys.executable, "-c", """
+import os, socket, sys
+from pathlib import Path
+source, other, scratch = map(Path, sys.argv[1:])
+assert source.read_bytes() == b'input'
+scratch.write_bytes(b'ok')
+for operation in (socket.socket, other.read_bytes, lambda: other.write_bytes(b'changed'),
+                  lambda: os.truncate(other, 0), lambda: os.truncate(source, 0),
+                  lambda: os.open(source, os.O_RDONLY | os.O_TRUNC)):
+    try:
+        operation()
+    except OSError:
+        continue
+    raise AssertionError('sandbox allowed ' + repr(operation))
+""", source, other, work / "probe"])
+                self.assertEqual(source.read_bytes(), b"input")
+                self.assertEqual(other.read_bytes(), b"private")
+                self.assertEqual((work / "probe").read_bytes(), b"ok")
 
     def test_blend_embedded_thumbnail_orientation_and_alpha(self):
         # Blender stores uncompressed RGBA starting with the bottom scanline.
