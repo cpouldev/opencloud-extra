@@ -17,5 +17,5 @@
   <policy domain="path" rights="none" pattern="@*" />
   <policy domain="path" rights="none" pattern="|*" />
   <policy domain="coder" rights="none" pattern="*" />
-  <policy domain="coder" rights="read | write" pattern="{AVIF,BMP,BMP2,BMP3,DIB,EXR,GIF,HEIC,HEIF,HDR,ICO,J2C,J2K,JP2,JPC,JPE,JPEG,JPG,JPT,JXL,PNG,PNG8,PNG24,PNG32,PNG48,PNG64,PNM,PBM,PGM,PPM,PAM,PSD,PSB,TGA,TIFF,TIFF64,WEBP,XCF}" />
+  <policy domain="coder" rights="read | write" pattern="{AVIF,BMP,BMP2,BMP3,DIB,EXR,GIF,HEIC,HEIF,HDR,ICO,ICON,J2C,J2K,JP2,JPC,JPE,JPEG,JPG,JPT,JXL,PNG,PNG8,PNG24,PNG32,PNG48,PNG64,PNM,PBM,PGM,PPM,PAM,PSD,PSB,TGA,TIFF,TIFF64,WEBP,XCF}" />
 </policymap>
