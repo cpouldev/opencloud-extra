@@ -51,7 +51,7 @@ families. The final image smoke also boots a disposable OpenCloud instance and
 checks its status endpoint and web assets. Both commands run without a network
 and as the image's service user.
 
-The authenticated preview smoke also checks real 2048-pixel AI, PSD, SVG and font
+The authenticated preview smoke also checks real 2048-pixel GLB, Blender, AI, PSD, SVG and font
 previews, source metadata, repeat requests, JSON headers, and denial of anonymous
 access to cached private previews and metadata:
 
@@ -96,6 +96,7 @@ stable distribution as upstream. In particular, codec plugins are explicit:
 | Office documents | `libreoffice-writer`, `libreoffice-calc`, `libreoffice-impress`, `libreoffice-draw` |
 | Camera RAW | `libraw-tools` (`simple_dcraw`, `dcraw_emu`) |
 | RAR comics | `libarchive-tools` (`bsdtar`) |
+| Model previews | `blender-headless`, `py3-numpy`, `python3-zstd`, `setpriv` and `util-linux-misc` (`enosys`) |
 | Font specimens, text and archive previews | `python3`, `py3-pillow`, `py3-fonttools`, `py3-brotli` |
 | Font fallbacks | `font-dejavu`, `font-noto`, `font-liberation`, `font-carlito` |
 
@@ -103,7 +104,7 @@ Alpine may install additional libvips modules automatically when their matching
 libraries are present. Only the SVG loader is required by the extra renderer;
 OpenCloud's built-in thumbnail resizer uses pure Go.
 
-LibreOffice and its import filters account for much of the approximately 1.1 GiB
+LibreOffice and headless Blender account for much of the approximately 1.6 GiB
 installed dependency footprint. The application license is installed at
 `/usr/share/licenses/opencloud-extra/LICENSE`.
 Review the [Alpine package index](https://pkgs.alpinelinux.org/packages?branch=v3.24)
@@ -116,3 +117,22 @@ are disabled, and only the required raster coders are enabled. PDF, SVG, RAW and
 Office conversion use their dedicated tools. The renderer adds process resource
 limits and per-format validation; the container itself can also be deployed with
 the operator's memory and CPU limits.
+
+## Model previews
+
+Saved Blender thumbnails are read from the initial file blocks. The GLB parser
+limits the JSON chunk to 8 MiB and reads only the referenced image bytes from
+the binary chunk. Stored images retain their available detail.
+
+The static fallback runs Blender with factory settings, automatic scripts
+disabled and offline mode enabled. `enosys` prevents socket creation and
+`setpriv` uses Landlock to restrict file reads to runtime files, the input
+and the private work directory. Only that directory is writable. The worker
+fails closed if the host kernel or container profile cannot apply these
+restrictions. Use a host with Landlock support for the truncate right and
+seccomp filtering enabled.
+
+Rendering uses two CPU threads, a 60-second subprocess deadline and the
+existing 2 GiB process address-space limit. The preview scene accepts up to
+10,000 visible objects and 2 million faces including instances. Both grid
+and gallery results use the usual thumbnail cache.

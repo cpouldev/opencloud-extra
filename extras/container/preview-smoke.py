@@ -68,7 +68,13 @@ def fixtures(root):
         "-x265-params", "pools=1:frame-threads=1:log-level=error", "-an",
         str(root / "hevc.mp4"),
     ], check=True, capture_output=True, timeout=30)
-    return [root / name for name in ("vector.svg", "layered.psd", "artwork.ai", "typeface.woff2", "hevc.mp4")]
+    subprocess.run([
+        "blender-headless", "--background", "--factory-startup", "--disable-autoexec",
+        "--offline-mode", "--python-exit-code", "1", "--python",
+        Path(__file__).resolve().parents[1] / "tests/model_fixtures.py", "--", root,
+    ], check=True, capture_output=True, timeout=30)
+    return [root / name for name in ("vector.svg", "layered.psd", "artwork.ai", "typeface.woff2",
+                                     "hevc.mp4", "object.glb", "scene.blend")]
 
 
 def check_previews(root):
@@ -138,7 +144,11 @@ def check_previews(root):
             "artwork.ai": {"pages": 1, "pageWidth": 2400, "pageHeight": 1600},
             "typeface.woff2": {"fontFamily": "DejaVu Sans", "fontFaces": 1},
             "hevc.mp4": {"width": 160, "height": 96, "videoCodec": "hevc", "duration": 1},
+            "object.glb": {},
+            "scene.blend": {},
         }[fixture.name]
+        if not expected and metadata != {"schemaVersion": 1}:
+            raise RuntimeError(f"{fixture.name}: model preview leaked into source metadata")
         if metadata.get("schemaVersion") != 1 or any(metadata.get(key) != value for key, value in expected.items()):
             raise RuntimeError(f"{fixture.name}: incorrect source metadata: {metadata!r}")
         code, cached, _ = request(metadata_url)

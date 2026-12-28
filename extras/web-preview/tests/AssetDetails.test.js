@@ -375,6 +375,8 @@ describe('native Details source rows', () => {
     { name: 'unknown MIME family', resource: file({ extension: '', name: 'source', mimeType: 'image/example' }) },
     { name: 'Office preview without source extraction', resource: file({ extension: 'docx' }) },
     { name: 'archive preview without source extraction', resource: file({ extension: 'sketch' }) },
+    { name: 'GLB preview', resource: file({ extension: 'glb', mimeType: 'model/gltf-binary' }) },
+    { name: 'Blender preview with an image MIME', resource: file({ extension: 'blend', mimeType: 'image/png' }) },
     { name: 'excluded EPS with an image MIME', resource: file({ extension: 'eps', mimeType: 'image/jpeg' }) },
     { name: 'deleted file', resource: file({ ddate: '2026-09-20' }) },
     { name: 'missing selection', resource: null }

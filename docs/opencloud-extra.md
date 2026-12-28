@@ -32,6 +32,7 @@ standard OpenCloud image. It runs with the upstream user ID 1000 and uses
 | Camera RAW | dng, cr2, cr3, nef, arw, raf, orf, rw2 | Embedded preview or LibRaw decoding |
 | Office documents | doc, docx, odt, rtf, ppt, pptx, odp, xls, xlsx, ods | First rendered page, slide or sheet |
 | Creative files | kra, ora, xcf, sketch | Embedded preview where available, or rendered XCF layers |
+| Models | glb, blend | Saved thumbnail or a static view of the visible geometry |
 | Audio | mp3, flac, ogg, m4a, opus, wav, aiff | Embedded cover, with waveform fallback |
 | Books and comics | epub, cbz, cbr | Cover or first image |
 | Text and source | md, csv, json, yaml, yml, xml, log, go, py, js, jsx, ts, tsx, css, html, htm, sh, c, h, cpp, hpp, java, rs, rb, php, sql, toml, ini | Text excerpt; HTML is displayed as source |
@@ -55,9 +56,29 @@ from Microsoft Office, particularly when original fonts are unavailable.
 Save Illustrator files with **Create PDF Compatible File** enabled and Photoshop
 files with **Maximize PSD and PSB File Compatibility** enabled. Native Illustrator
 data without a PDF representation is not rendered. Creative archive files need
-an embedded preview. PostScript/EPS and 3D files are deliberately excluded.
+an embedded preview. PostScript/EPS remains excluded.
 XCF rendering covers compatible 8-bit RGB/RGBA files; newer compression, high-bit
 depth, indexed-color, and live-filter variants may not render with ImageMagick.
+
+### GLB and Blender files
+
+OpenCloud uses the thumbnail saved by Blender, including in gzip and Zstandard
+compressed projects. For GLB v2 containers it recognizes an embedded PNG, JPEG
+or WebP designated by `asset.thumbnail` or `asset.extras.thumbnail`. A material
+texture by itself does not identify a thumbnail.
+
+When no thumbnail is saved, headless Blender renders one still on the CPU.
+It frames visible surfaces in a new scene with studio lighting. The gallery
+shows a static image. To preserve your own framing, save a thumbnail with the
+project. Pack assets into the file before uploading. External buffers and
+textures, linked projects, animations and interactive orbit controls are
+outside the preview scope. Other model formats, including `.gltf`, `.obj`
+and `.stl`, remain unsupported.
+
+The fallback requires Linux Landlock and seccomp. If the sandbox cannot start,
+saved thumbnails still work. Complex scenes, unsupported compression or
+models that exceed the [renderer limits](../extras/container/README.md#model-previews)
+can return no preview.
 
 ## Opening full previews
 
@@ -107,7 +128,7 @@ details and follow the current file while navigating:
 
 The ordinary top-bar details toggle opens the same sidebar. On narrow screens,
 it uses OpenCloud's existing bottom drawer. Unavailable properties are omitted.
-Office, text, archive and book files retain
+Office, text, archive, book and model files retain
 basic file information without a separate source scan. Relative SVG dimensions
 and a viewBox alone do not establish a physical page size. Source information is
 cached by file identity and revision and uses the same download permissions and

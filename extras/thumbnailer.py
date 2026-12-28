@@ -64,7 +64,7 @@ RASTER_CODERS = {
 COVER_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"}
 FAMILIES = (
     "video", "image", "photoshop", "illustrator", "pdf", "svg", "font",
-    "raw", "office", "archive", "epub", "audio", "text",
+    "raw", "office", "archive", "epub", "audio", "text", "blend", "glb",
 )
 
 
@@ -642,6 +642,9 @@ def main(argv=None):
             if args.metadata:
                 from opencloud_extra_assetinfo import extract_metadata
                 extract_metadata(args.kind, renderer)
+            elif args.kind in {"blend", "glb"}:
+                from opencloud_extra_models import render_model
+                render_model(args.kind, renderer, MAX_PREVIEW)
             else:
                 method = {"image": "raster", "photoshop": "raster", "illustrator": "pdf"}.get(args.kind, args.kind)
                 options = {"illustrator": True} if args.kind == "illustrator" else {}

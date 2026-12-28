@@ -24,7 +24,7 @@ const (
 func LookupMetadata(mimeType, filename string) (Format, bool) {
 	if format, ok := Lookup(mimeType, filename); ok {
 		switch format.Kind {
-		case "text", "office", "archive", "epub":
+		case "text", "office", "archive", "epub", "blend", "glb":
 			return Format{}, false
 		default:
 			return format, true
@@ -34,7 +34,7 @@ func LookupMetadata(mimeType, filename string) (Format, bool) {
 	switch ext {
 	case ".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".webp":
 		return Format{Kind: "image", Extension: ext}, true
-	case ".eps", ".ps", ".stl", ".obj", ".gltf", ".glb":
+	case ".eps", ".ps", ".stl", ".obj", ".gltf":
 		return Format{}, false
 	}
 	mediaType, _, _ := mime.ParseMediaType(mimeType)

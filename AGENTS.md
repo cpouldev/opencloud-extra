@@ -7,7 +7,7 @@ This repository is the downstream distribution `cpouldev/opencloud-extra`.
 - Publish images only to `docker.io/cpoul/opencloud-extra`.
 - Keep custom changes on `extra/stable`, based on upstream release tags. Preserve custom commits during upstream merges; never force-reset the release branch to upstream.
 - Keep the upstream Go module path. Concentrate custom providers and packaging under `services/thumbnails/pkg/extra`, `extras`, and `Dockerfile.extra` to limit merge conflicts.
-- The supported scope excludes PostScript/EPS and 3D rendering. Illustrator support is limited to PDF-compatible AI files.
+- The supported scope excludes PostScript/EPS. Illustrator support is limited to PDF-compatible AI files. Limit 3D rendering to a static thumbnail for GLB and Blender files without saved previews.
 - Validate converters using actual input files in the runtime image. A MIME allowlist or installed executable alone does not establish format support.
 - Preserve the downstream filename-aware `hasPreview` check in vendored Reva's `ocdav/propfind` handler when updating dependencies. The live preview smoke checks this integration.
 - Keep extra previews inside OpenCloud's native gallery, using its photo roll, bottom controls and Details sidebar. Do not restore a separate custom viewer.

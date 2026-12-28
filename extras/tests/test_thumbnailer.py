@@ -9,6 +9,7 @@ import base64
 import gzip
 import importlib.util
 import io
+import json
 import math
 import os
 from pathlib import Path
@@ -47,6 +48,17 @@ def image_bytes(color="red"):
     ImageDraw.Draw(image).rectangle((0, 0, 12, 95), fill="blue")
     image.save(stream, "PNG")
     return stream.getvalue()
+
+
+def glb_bytes(document, binary=b""):
+    def chunk(tag, data, padding):
+        data += padding * (-len(data) % 4)
+        return struct.pack("<I4s", len(data), tag) + data
+
+    chunks = chunk(b"JSON", json.dumps(document).encode(), b" ")
+    if binary:
+        chunks += chunk(b"BIN\0", binary, b"\0")
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(chunks)) + chunks
 
 
 def write_zip(path, members):
@@ -417,6 +429,94 @@ class RendererTests(unittest.TestCase):
                  "-map", "0:a", "-map", "1:v", "-c:a", "libmp3lame", "-c:v", "png", "-disposition:v", "attached_pic", attached])
         image = self.render(attached, "audio")
         self.assertGreater(image.convert("RGB").getpixel((image.width // 2, image.height // 2))[0], 240)
+
+    def test_blender_saved_thumbnail_and_static_model_fallbacks(self):
+        self.require("blender-headless", "setpriv", "enosys")
+        command(["blender-headless", "--background", "--factory-startup", "--disable-autoexec",
+                 "--offline-mode", "--python-exit-code", "1", "--python",
+                 Path(__file__).with_name("model_fixtures.py"), "--", self.root])
+        stored = self.render(self.root / "stored.blend", "blend")
+        self.assertEqual(stored.size, (128, 128))
+        self.assertTrue(any(low != high for low, high in stored.getextrema()))
+        for name, kind in (("scene.blend", "blend"), ("object.glb", "glb")):
+            with self.subTest(name=name):
+                image = self.render(self.root / name, kind).convert("RGB")
+                self.assertEqual(image.size, (256, 256))
+                red, green, blue = image.getpixel((128, 128))
+                self.assertGreater(red, max(green, blue) + 60)
+                self.assertNotEqual(image.getpixel((0, 0)), image.getpixel((128, 128)))
+        self.assertIn("thumbnail unavailable", self.render(self.root / "linked.blend", "blend", success=False))
+
+    def test_blend_embedded_thumbnail_orientation_and_alpha(self):
+        # Blender stores uncompressed RGBA starting with the bottom scanline.
+        pixels = bytes.fromhex("ff0000ffff0000ff0000ff800000ff80")
+        for name, header, block_format, compress in (
+            ("legacy", b"BLENDER_v280", "<4si12x", False),
+            ("gzip", b"BLENDER-v403", "<4si16x", True),
+            ("modern", b"BLENDER17-01v0501", "<4s12xq8x", False),
+        ):
+            with self.subTest(name=name):
+                source = self.root / (name + ".blend")
+                data = header + struct.pack(block_format, b"REND", 4) + b"\0" * 4
+                data += struct.pack(block_format, b"TEST", 24) + struct.pack("<ii", 2, 2) + pixels
+                source.write_bytes(gzip.compress(data) if compress else data)
+                image = self.render(source, "blend")
+                self.assertEqual(image.size, (2, 2))
+                self.assertEqual(image.getpixel((0, 0)), (0, 0, 255, 128))
+                self.assertEqual(image.getpixel((1, 1)), (255, 0, 0, 255))
+
+    def test_invalid_blend_blocks(self):
+        for tag, length, data in (
+            (b"REND", 2**31 - 1, b""), (b"TEST", 12, struct.pack("<ii", 1, 1)),
+            (b"TEST", 8, struct.pack("<ii", 0, 1)), (b"TEST", 8, struct.pack("<ii", 8192, 8192)),
+            (b"TEST", 12, struct.pack("<ii", 2, 2) + b"\0" * 4),
+        ):
+            source = self.root / "invalid.blend"
+            source.write_bytes(b"BLENDER-v401" + struct.pack("<4si16x", tag, length) + data)
+            self.assertIn("thumbnail unavailable", self.render(source, "blend", success=False))
+
+    def test_glb_uses_designated_thumbnail_only(self):
+        png = image_bytes()
+        document = {
+            "asset": {"version": "2.1", "thumbnail": 1},
+            "images": [{"uri": "texture.png"}, {"bufferView": 0, "mimeType": "image/png"}],
+            "bufferViews": [{"buffer": 0, "byteOffset": 4, "byteLength": len(png)}],
+            "buffers": [{"byteLength": 4 + len(png)}],
+        }
+        source = self.root / "packed.glb"
+        source.write_bytes(glb_bytes(document, b"1234" + png))
+        image = self.render(source, "glb", size=80)
+        self.assertEqual(image.size, (80, 48))
+        self.assertEqual(image.convert("RGB").getpixel((40, 24)), (255, 0, 0))
+
+        source = self.root / "inline.glb"
+        uri = "data:image/png;base64," + base64.b64encode(png).decode()
+        source.write_bytes(glb_bytes({"asset": {"version": "2.0", "extras": {"thumbnail": uri}}}))
+        self.assertEqual(self.render(source, "glb").size, (160, 96))
+
+    def test_glb_rejects_bad_references_and_missing_geometry(self):
+        png = image_bytes()
+        (self.root / "private.png").write_bytes(png)
+        source = self.root / "invalid.glb"
+        for changes in (
+            {"asset": {"version": "2.0"}},
+            {"asset": {"version": "2.1", "thumbnail": -1}},
+            {"images": [{"uri": "private.png"}]},
+            {"images": [{"uri": "https://example.com/image.png"}]},
+            {"bufferViews": [{"buffer": 0, "byteOffset": 4, "byteLength": len(png)}]},
+            {"buffers": [{"uri": "private.png", "byteLength": len(png)}]},
+        ):
+            document = {
+                "asset": {"version": "2.1", "thumbnail": 0},
+                "images": [{"bufferView": 0, "mimeType": "image/png"}],
+                "bufferViews": [{"buffer": 0, "byteLength": len(png)}],
+                "buffers": [{"byteLength": len(png)}],
+                **changes,
+            }
+            source.write_bytes(glb_bytes(document, png))
+            self.assertIn("thumbnail unavailable", self.render(source, "glb", success=False))
+        source.write_bytes(glb_bytes(document, png)[:-1])
+        self.assertIn("thumbnail unavailable", self.render(source, "glb", success=False))
 
     def test_archive_previews(self):
         self.require("magick", "bsdtar")

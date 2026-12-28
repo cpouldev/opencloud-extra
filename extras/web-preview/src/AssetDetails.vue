@@ -52,10 +52,10 @@ const resource = computed(() => {
 })
 const previewService = usePreviewService()
 // These source families match LookupMetadata in the thumbnails service.
-// Office/archive/EPUB previews have no additional source extractor.
+// Office, archive, book and model previews have no additional source extractor.
 const excludedExtensions = new Set([
-  ...fallbackExtensions, 'kra', 'ora', 'sketch', 'cbz', 'cbr',
-  'eps', 'ps', 'stl', 'obj', 'gltf', 'glb'
+  ...fallbackExtensions, 'kra', 'ora', 'sketch', 'cbz', 'cbr', 'blend', 'glb',
+  'eps', 'ps', 'stl', 'obj', 'gltf'
 ])
 const supportedExtensions = new Set([
   ...previewExtensions, ...mediaFallbackExtensions,

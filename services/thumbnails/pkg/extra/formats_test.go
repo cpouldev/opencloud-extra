@@ -18,7 +18,12 @@ func TestLookup(t *testing.T) {
 		{"MIME parameters", "application/pdf; version=1.7", "", "pdf", ".pdf"},
 		{"TypeScript", "text/plain", "index.ts", "text", ".ts"},
 		{"transport stream", "video/mp2t", "clip.ts", "video", ".ts"},
-		{"3D excluded", "model/gltf+json", "scene.gltf", "", ""},
+		{"binary glTF", "application/octet-stream", "scene.GLB", "glb", ".glb"},
+		{"GLB by MIME", "model/gltf-binary", "", "glb", ".glb"},
+		{"Blender project", "application/octet-stream", "scene.BLEND", "blend", ".blend"},
+		{"Blender by MIME", "application/x-blender", "", "blend", ".blend"},
+		{"text glTF excluded", "application/json", "scene.gltf", "", ""},
+		{"other models excluded", "model/gltf-binary", "scene.obj", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, ok := Lookup(tc.mime, tc.filename)

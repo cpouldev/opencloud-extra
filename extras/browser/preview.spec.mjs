@@ -3,7 +3,7 @@ import { expectNativeGallery, expectRenderedImage, openAssetInformation, openFil
 
 test.beforeEach(async ({ page }) => { await signIn(page) })
 
-for (const name of ['artwork.ai', 'layered.psd', 'typeface.woff2']) {
+for (const name of ['artwork.ai', 'layered.psd', 'typeface.woff2', 'object.glb', 'scene.blend']) {
   test(`opens ${name} in the native gallery without downloading its original`, async ({ page }) => {
     const originalDownloads = []
     const previewRequests = []

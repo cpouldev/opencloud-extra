@@ -2,7 +2,7 @@
 // application/postscript, and creative archives often arrive as application/zip.
 // Registering those MIME types would replace unrelated native viewers.
 export const previewExtensions = [
-  'ai', 'psd', 'psb',
+  'ai', 'psd', 'psb', 'blend', 'glb',
   'heic', 'heif', 'avif', 'jxl', 'jp2', 'j2k', 'exr', 'hdr', 'tga', 'ico', 'xcf', 'svgz',
   'ttf', 'otf', 'ttc', 'otc', 'woff', 'woff2',
   'dng', 'cr2', 'cr3', 'nef', 'arw', 'raf', 'orf', 'rw2',
@@ -44,6 +44,8 @@ export function canPreviewFallback(resource) {
 export function conversionHint(resource) {
   const extension = extensionOf(resource)
   if (extension === 'ai') return 'Illustrator files must be saved with Create PDF Compatible File enabled.'
+  if (extension === 'blend') return 'Save a thumbnail in Blender or include visible geometry in the scene.'
+  if (extension === 'glb') return 'Use a self-contained GLB with visible geometry or an embedded thumbnail.'
   if (['psd', 'psb'].includes(extension)) return 'Photoshop files need a saved composite image. Save with Maximize Compatibility enabled.'
   if (['kra', 'ora', 'sketch'].includes(extension)) return 'This file must contain an embedded preview.'
   return 'The file may use an unsupported format variant, exceed the rendering limits, or be damaged.'

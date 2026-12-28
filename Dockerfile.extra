@@ -6,7 +6,8 @@ FROM alpine:3.24 AS runtime-deps
 
 RUN apk add --no-cache \
       attr bash ca-certificates curl inotify-tools libc6-compat mailcap patch tree \
-      python3 py3-pillow py3-fonttools py3-brotli \
+      python3 python3-zstd py3-pillow py3-fonttools py3-brotli \
+      blender-headless py3-numpy setpriv util-linux-misc \
       ffmpeg \
       vips vips-tools \
       libheif-libde265 libheif-dav1d libheif-aom libheif-x265 \
@@ -33,6 +34,7 @@ FROM runtime-deps AS runtime
 
 COPY --chmod=755 extras/thumbnailer.py /usr/local/bin/opencloud-extra-thumbnail
 COPY extras/opencloud_extra_assetinfo.py /usr/local/bin/opencloud_extra_assetinfo.py
+COPY extras/opencloud_extra_models.py extras/opencloud_extra_blender.py /usr/local/bin/
 COPY --chmod=755 extras/container/smoke.py /usr/local/bin/opencloud-extra-smoke
 
 # Bounds also apply to subprocesses started by the renderer. Go owns the overall

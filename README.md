@@ -13,7 +13,8 @@ The fork adds:
 
 - **More thumbnails:** Photoshop, PDF-compatible Illustrator files, fonts,
   camera RAW, HEIC/AVIF/JXL and other images, Office documents, creative archives,
-  books, audio artwork and source files. Video thumbnails include HEVC.
+  books, audio artwork, GLB and Blender models, and source files. Video
+  thumbnails include HEVC.
 - **Previews in the native gallery:** open design files, fonts, RAW photos and
   other extra formats using OpenCloud's existing photo roll, navigation, zoom,
   rotation and fullscreen controls. Rendered previews reach up to 2048 pixels.
@@ -35,8 +36,9 @@ Keep your existing configuration and data volumes. For setup, supported formats,
 configuration limits and version pinning, see the
 [OpenCloud Extra guide](docs/opencloud-extra.md).
 
-Illustrator files need PDF-compatible content; Photoshop files need a saved
-composite. PostScript/EPS and 3D rendering are outside this fork's scope. The
+Illustrator files need PDF-compatible content and Photoshop files need a saved
+composite. GLB and Blender files use saved thumbnails first, with a static
+render as a fallback. PostScript/EPS remains outside this fork's scope. The
 [format guide](docs/opencloud-extra.md#thumbnail-formats) covers the details.
 
 Development happens on `extra/stable`, based on upstream release tags. Use this

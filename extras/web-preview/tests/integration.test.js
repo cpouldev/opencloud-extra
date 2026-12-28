@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { useExtraPreview } from '../src/index.ts'
+import { conversionHint, extensionOf, previewExtensions } from '../src/formats.js'
 
 const file = (changes = {}) => ({
   id: 'file-a', name: 'artwork.ai', extension: 'ai', canDownload: () => true, ...changes
@@ -46,6 +47,12 @@ afterEach(() => {
 })
 
 describe('native preview integration', () => {
+  it.each(['scene.GLB', 'project.BLEND'])('offers a native preview and explains missing artwork for %s', (name) => {
+    const resource = { name }
+    expect(previewExtensions).toContain(extensionOf(resource))
+    expect(conversionHint(resource)).toMatch(/thumbnail|embedded preview/i)
+  })
+
   it.each([
     { name: 'personal folder', target: space },
     { name: 'public folder', target: { id: 'public-token', driveType: 'public', driveAlias: 'public/public-token' } },

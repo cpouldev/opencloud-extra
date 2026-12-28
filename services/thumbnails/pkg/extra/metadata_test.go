@@ -20,6 +20,8 @@ func TestMetadataSourceMapping(t *testing.T) {
 		{"notes.docx", "application/octet-stream", "", ""},
 		{"book.epub", "application/epub+zip", "", ""},
 		{"art.kra", "application/x-krita", "", ""},
+		{"model.glb", "model/gltf-binary", "", ""},
+		{"scene.blend", "image/png", "", ""},
 		{"art.eps", "image/png", "", ""},
 		{"model.stl", "application/octet-stream", "", ""},
 		{"unknown.xyz", "application/octet-stream", "", ""},

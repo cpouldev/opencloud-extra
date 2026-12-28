@@ -51,7 +51,7 @@ func Lookup(mimeType, filename string) (Format, bool) {
 		}
 		// Do not interpret excluded formats as an extensionless supported file.
 		switch ext {
-		case ".eps", ".ps", ".stl", ".obj", ".gltf", ".glb":
+		case ".eps", ".ps", ".stl", ".obj", ".gltf":
 			return Format{}, false
 		}
 	}

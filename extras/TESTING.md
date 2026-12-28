@@ -63,7 +63,10 @@ deliberately excluded as described above. Web validation is covered below.
   and a branch changing while validation is running.
 - Container codec availability, actual additional-image conversions, and
   OpenCloud startup with disposable configuration.
-- Authenticated live uploads of SVG, PSD, AI, WOFF2 and HEVC MP4, decoded thumbnail
+- Saved GLB and Blender previews, bounded headers, and sandboxed rendering of
+  off-center geometry without a camera or lights. A Blender file containing
+  only a link to a neighboring project cannot use its geometry.
+- Authenticated live uploads of GLB, Blender, SVG, PSD, AI, WOFF2 and HEVC MP4, decoded thumbnail
   output, WebDAV/Graph preview metadata, and denial of anonymous thumbnail access.
 
 Generated fixtures keep tests small and deterministic. Tests must assert actual
@@ -117,7 +120,7 @@ test_strategy:
 Gate 0 is off because user-visible behavior changes. Gates 1, 2, 3 and 5 are on.
 Gates 4 and 6 are off for the reasons above.
 
-- AC-1: Open AI, PSD and a font from the file list in the native gallery;
+- AC-1: Open GLB, Blender, AI, PSD and a font from the file list in the native gallery;
   ordinary JPEG uses the same gallery and PDF retains its default viewer.
 - AC-2: Show loading and conversion failure states; support native zoom, pan,
   rotation, reset and closing back to files without a stale image.
